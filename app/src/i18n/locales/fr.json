@@ -158,6 +158,7 @@
         "polygonHint": "Pour faire une ligne infranchissable n'appuyez pas sur le bouton de fermeture de polygone.",
         "lineHint": "Pour faire une zone, déplacez le curseur sur le dernier point et cliquez sur le bouton de fermeture de polygone (celui sur la droite) ; cela le connecte au premier point et ferme la zone.",
         "drawHint": "Tracer une ligne crée une ligne infranchissable ; utilisez le bouton de fermeture de polygone pour relier le curseur avec le premier point et faire une zone.",
+        "drawHintMouse": "Cliquez sur la carte pour ajouter des points. Cliquez à nouveau sur le premier point pour fermer la forme en zone. Retour arrière annule le dernier point, Entrée termine.",
         "promote": "Utiliser la carte",
         "demote": "Ne pas utiliser la carte",
         "gen4UpdateBugHint": "NOTE: modifier une carte, zone, ou ligne peut désactiver les planifcations. C'est une chose qui se produit dans le micrologiciel interne du robot, et nous recherchons une astuce pour le contourner…"

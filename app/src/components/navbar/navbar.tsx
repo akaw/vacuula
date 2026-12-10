@@ -12,7 +12,7 @@ export default () => {
             <Link to="/map">
                 <IoMapOutline size={30} />
             </Link>
-            <Link to="/">
+            <Link to="/" className={styles.home}>
                 <IoHomeOutline size={30} />
             </Link>
             <Link to="/schedule">
@@ -27,8 +27,8 @@ export default () => {
 }
 
 
-const Link = ({ to, children }: { to: string; children: React.ReactNode }) => (
-    <NavLink to={to} className={({ isActive }) => `${styles.link} ${isActive ? styles.active : ''}`}>
+const Link = ({ to, className, children }: { to: string; className?: string; children: React.ReactNode }) => (
+    <NavLink to={to} className={({ isActive }) => `${styles.link} ${isActive ? styles.active : ''} ${className ?? ''}`}>
         {children}
         <span className={styles.dot} />
     </NavLink>

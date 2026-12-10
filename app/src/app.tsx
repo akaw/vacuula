@@ -1,7 +1,7 @@
 import Navbar from "./components/navbar/navbar"
 import Map from "./pages/map/map"
 import styles from './app.module.scss'
-import { Routes, Route } from "react-router"
+import { Routes, Route, useLocation } from "react-router"
 import Runs from "./pages/runs/runs"
 import Topbar from "./components/topbar/topbar"
 import Home from "./pages/home/home"
@@ -11,14 +11,21 @@ import Settings from "./pages/settings/settings"
 import { RequireRobot } from "./components/require/requireRobot"
 import { RequireRobots } from "./components/require/requireRobots"
 
-const App = () => (
+// Pages that use the full content width on desktop; all others stay in a phone-width column.
+const FULL_WIDTH_PATHS = ['/map']
+
+const App = () => {
+    const { pathname } = useLocation()
+    const fullWidth = FULL_WIDTH_PATHS.includes(pathname)
+
+    return (
     <div className={styles.app}>
         <AppLoadingIndicator />
         <RequireRobots>
             <div className={styles.topbar}>
                 <Topbar />
             </div>
-            <div className={styles.content}>
+            <div className={`${styles.content} ${fullWidth ? styles.fullWidth : ''}`}>
                 <RequireRobot>
                     <Routes>
                         <Route index element={<Home />} />
@@ -34,7 +41,8 @@ const App = () => (
             </div>
         </RequireRobots>
     </div>
-)
+    )
+}
 
 export default App
 

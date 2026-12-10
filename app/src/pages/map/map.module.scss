@@ -13,6 +13,19 @@
     position: relative;
     width: 100%;
     height: 100%;
+
+    // Desktop: map and side panel (the Drawer with panelOnDesktop) next to each other
+    @media (min-width: $desktop) {
+        display: flex;
+    }
+}
+
+// Holds the canvas (useMap sizes it to this element), its overlays and the drawing buttons
+.canvasArea {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
 }
 
 .drawerSection {

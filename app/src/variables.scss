@@ -5,6 +5,10 @@
 // Note: Sass colour functions (rgba($x, a), darken, ...) cannot operate on a
 // var(); use the ready-made tints ($accent-soft, $accent-ring, ...) instead.
 
+// Layout breakpoint for the desktop shell (sidebar navigation, map editor side panel).
+// Keep in sync with DESKTOP_QUERY in src/utils/useMediaQuery.ts.
+$desktop: 1024px;
+
 // surfaces
 $bg: var(--bg);
 $surface: var(--surface);

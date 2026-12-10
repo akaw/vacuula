@@ -61,3 +61,36 @@
     grid-row: 38 / 42;
 }
 
+// Desktop: navigation becomes a sidebar on the left, the app uses the whole window.
+// (After the base rules so it overrides their grid placement.)
+// Pages keep their phone-width column (centred) unless they opt into .fullWidth.
+@media (min-width: $desktop) {
+    .app {
+        max-width: none;
+        margin: 0;
+        border: none;
+        grid-template-columns: 8rem minmax(0, 1fr);
+        grid-template-rows: 7rem minmax(0, 1fr);
+    }
+
+    .topbar {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    .content {
+        grid-column: 2;
+        grid-row: 2;
+
+        &:not(.fullWidth) > * {
+            max-width: 64rem;
+            margin-inline: auto;
+        }
+    }
+
+    .navbar {
+        grid-column: 1;
+        grid-row: 1 / -1;
+        border-right: 1px solid $border;
+    }
+}

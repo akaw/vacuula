@@ -10,6 +10,20 @@
   // border-top: 1px solid #1a1f2e;
 }
 
+// Desktop: vertical sidebar, home on top
+@media (min-width: $desktop) {
+  .navbar {
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 0.8rem;
+    padding-top: 2rem;
+  }
+
+  .home {
+    order: -1;
+  }
+}
+
 .link {
   display: flex;
   flex-direction: column;

@@ -24,6 +24,7 @@ import { normalizeHex, pickUnusedPreset, withAlpha } from '../../components/map/
 import ColorPicker from '../../components/colorPicker/ColorPicker'
 import { isDocked } from '../../components/topbar/robotInfo'
 import { fetchGen3MapBoundaries } from '../../loaders/gen3Boundaries'
+import { useIsDesktop } from '../../utils/useMediaQuery'
 import { getGen3CleaningMode, getGen3NavigationMode, getGen4CleaningMode, getGen4NavigationMode } from '../../utils/modes'
 
 
@@ -53,6 +54,8 @@ export default () => {
     const [activeBoundaryId, setActiveBoundaryId] = useState<string | undefined>(undefined);
 
     const { robot } = useRobot()
+    // Desktop: the drawer is a fixed side panel, so it is never "closed to draw"
+    const isDesktop = useIsDesktop()
     const skipNextPostRef = useRef(false)
 
     const { data: persistentMaps, refresh: updatePersistentMaps } = usePersistentMaps()
@@ -258,7 +261,7 @@ export default () => {
                 return t('map.mapTitle', { name: persistentMaps?.find(p => p.id === persistentMap)?.name ?? '' })
             case 'boundary-info': return ' '
             case 'boundary-edit':
-                if (!drawerOpen) return t('map.dragUpToFinish')
+                if (!drawerOpen && !isDesktop) return t('map.dragUpToFinish')
                 return t('map.editBoundary')
         }
     }
@@ -277,31 +280,34 @@ export default () => {
 
     return (
         <div className={styles.container}>
-            {persistentMap ? (
-                <MapCanvas
-                    mapId={persistentMap}
-                    mode={mode}
-                    extraDraw={extraDraw}
-                    redrawKey={extraDraw}
-                    currentLinePoints={currentLinePoints}
-                    setCurrentLinePoints={setCurrentLinePoints}
-                    closedAsPolygon={closedAsPolygon}
-                    setClosedAsPolygon={setClosedAsPolygon}
-                    setDrawerOpen={setDrawerOpen}
-                />
-            ) : (
-                <canvas className={styles.canvas} />
-            )}
+            <div className={styles.canvasArea}>
+                {persistentMap ? (
+                    <MapCanvas
+                        mapId={persistentMap}
+                        mode={mode}
+                        extraDraw={extraDraw}
+                        redrawKey={extraDraw}
+                        currentLinePoints={currentLinePoints}
+                        setCurrentLinePoints={setCurrentLinePoints}
+                        closedAsPolygon={closedAsPolygon}
+                        setClosedAsPolygon={setClosedAsPolygon}
+                        setDrawerOpen={setDrawerOpen}
+                    />
+                ) : (
+                    <canvas className={styles.canvas} />
+                )}
 
-            {mode === 'maps' && (
-                <div className={styles.selectMap}>
-                    <span>{t('map.selectMap')}</span>
-                </div>
-            )}
+                {mode === 'maps' && (
+                    <div className={styles.selectMap}>
+                        <span>{t('map.selectMap')}</span>
+                    </div>
+                )}
+            </div>
 
             <Drawer
                 open={drawerOpen}
                 handle={true}
+                panelOnDesktop={true}
                 showBackButton={['map-edit', 'boundaries', 'boundary-info'].includes(mode)}
                 onBackButtonClick={handleBackBtn}
                 onOpenChange={setDrawerOpen}
@@ -394,6 +400,7 @@ export default () => {
                             setMode(returnFromEditMode)
                         }}
                         supportsZoneType={robot.type === RobotType.NeatoGen4}
+                        isDesktop={isDesktop}
                     />
                 )}
 
@@ -526,6 +533,7 @@ interface EditBoundaryDetailsProps {
     cancel: () => void
     setDrawerOpen: (open: boolean) => void;
     supportsZoneType: boolean
+    isDesktop: boolean
 }
 
 const EditBoundaryDetails = (props: EditBoundaryDetailsProps) => {
@@ -563,11 +571,13 @@ const EditBoundaryDetails = (props: EditBoundaryDetailsProps) => {
                         }
                     />
                 ) : (
+                    // Desktop: the map stays visible next to the panel, so there is no
+                    // drawer to close; the user just clicks on the map.
                     <Input
                         type="custom"
                         label={t('common.type')}
-                        extraInfo={t('map.drawHint')}>
-                        <Button text={t('map.drawBoundary')} style='primary' onClick={() => props.setDrawerOpen(false)} />
+                        extraInfo={props.isDesktop ? t('map.drawHintMouse') : t('map.drawHint')}>
+                        {!props.isDesktop && <Button text={t('map.drawBoundary')} style='primary' onClick={() => props.setDrawerOpen(false)} />}
                     </Input>
                 )}
 

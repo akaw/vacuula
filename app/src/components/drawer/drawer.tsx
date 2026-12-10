@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import styles from './drawer.module.scss'
 import { FaArrowLeft } from "react-icons/fa";
 import { useTranslation } from "react-i18next";
+import { useIsDesktop } from "../../utils/useMediaQuery";
 
 
 
@@ -15,12 +16,17 @@ interface DrawerProps {
 
     showBackButton?: boolean
     onBackButtonClick?: () => void
+
+    // Desktop: render as a fixed side panel (always open, no dragging) instead of a
+    // bottom sheet. The parent lays it out next to its main content (flex row).
+    panelOnDesktop?: boolean
 }
 
 const HANDLE_HEIGHT = 60
 
 export default function Drawer(props: DrawerProps) {
     const { t } = useTranslation()
+    const isPanel = useIsDesktop() && !!props.panelOnDesktop
     const [drawerHeight, setDrawerHeight] = useState(props.handle ? HANDLE_HEIGHT : 0)
     const [isDraggingDrawer, setIsDraggingDrawer] = useState(false)
 
@@ -98,6 +104,20 @@ export default function Drawer(props: DrawerProps) {
     }, [props.openHeightPercent])
 
     // if (!props.handle && !props.open) return null
+
+    if (isPanel) return (
+        <div className={styles.panel}>
+            <div className={styles.panelHeader}>
+                {props.showBackButton && <FaArrowLeft size={25} className={styles.handleIcon} onClick={() => props.onBackButtonClick?.()} />}
+                <div className={styles.drawerTitle}>
+                    {props.title || t('common.options')}
+                </div>
+            </div>
+            <div className={styles.drawerContent}>
+                {props.children}
+            </div>
+        </div>
+    )
 
     return (
         <div

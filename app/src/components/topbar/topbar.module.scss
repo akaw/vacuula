@@ -4,6 +4,10 @@
     position: relative;
     width: 90%;
     height: 80%;
+
+    @media (min-width: $desktop) {
+        max-width: 64rem;
+    }
 }
 
 .topbar {

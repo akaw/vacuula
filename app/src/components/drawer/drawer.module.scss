@@ -67,3 +67,23 @@
     border-radius: 50%;
     @include pressable;
 }
+
+// Desktop side panel (panelOnDesktop): a flex item next to the page's main content.
+.panel {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    width: 38rem;
+    height: 100%;
+    background: $bg;
+    border-left: 1px solid $border-strong;
+}
+
+.panelHeader {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 6rem;
+    border-bottom: 1px solid $border;
+}

@@ -158,6 +158,7 @@
         "polygonHint": "Para criar uma linha No-Go, não prima o botão para fechar o polígono.",
         "lineHint": "Para criar uma zona, mova o cursor até ao primeiro ponto e prima o botão de zona (botão do lado direito); isto liga os pontos e cria uma zona.",
         "drawHint": "Desenhar uma linha cria uma linha No-Go; usar o botão de polígono para ligar o cursor ao primeiro ponto cria uma zona ou zona No-Go.",
+        "drawHintMouse": "Clique no mapa para adicionar pontos. Clique novamente no primeiro ponto para fechar a forma numa zona. Backspace remove o último ponto, Enter termina.",
         "promote": "Usar mapa",
         "demote": "Parar de usar mapa",
         "gen4UpdateBugHint": "NOTA: a modificação de mapas, zonas ou linhas pode desativar os agendamentos. Isto ocorre no firmware do robot, mas já estamos à procura de uma solução"

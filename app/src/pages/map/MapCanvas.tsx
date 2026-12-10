@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import styles from './map.module.scss'
-import { FaPlus, FaUndo } from 'react-icons/fa'
+import { FaPlus, FaRedo, FaUndo } from 'react-icons/fa'
 import { PiBoundingBox } from 'react-icons/pi'
 import { DRAWING } from '../../components/map/constants'
 import type { NoGoLine, Point, UseState, Zone } from '../../components/map/types'
@@ -47,7 +47,8 @@ type Pos = { x: number; y: number }
 // - touch: pan the map under the centre crosshair, tap (or press "+") to add a point
 // - mouse: click on the map to add a point at the cursor, click the first point to
 //   close a zone; drag a vertex to move it, drag/click an edge midpoint to insert one,
-//   right-click a vertex to delete it; Backspace / Ctrl+Z undo, Enter finishes drawing
+//   right-click a vertex to delete it; Backspace / Ctrl+Z undo, Ctrl+Shift+Z / Ctrl+Y redo,
+//   Enter finishes drawing
 // Outside drawing, clicking or tapping a boundary selects it.
 export default function MapCanvas({
     mapId,
@@ -119,11 +120,23 @@ export default function MapCanvas({
     const viewport = mapSize && { zoom, offset, mapSize }
 
     // Undo history: a snapshot of the shape before each edit (add, close, move, insert,
-    // delete), so every step can be taken back. Starts empty each time drawing starts.
-    const historyRef = useRef<{ points: Point[]; closed: boolean }[]>([])
-    useEffect(() => { historyRef.current = [] }, [isDrawing])
+    // delete), so every step can be taken back. Undo moves the current shape onto the
+    // redo stack; any new edit clears it. Both start empty each time drawing starts.
+    type Snapshot = { points: Point[]; closed: boolean }
+    const [history, setHistory] = useState<{ drawing: boolean; undo: Snapshot[]; redo: Snapshot[] }>(
+        { drawing: isDrawing, undo: [], redo: [] })
+    // Reset while rendering (React's pattern for state derived from a prop change)
+    if (history.drawing !== isDrawing) setHistory({ drawing: isDrawing, undo: [], redo: [] })
+    const canRedo = history.redo.length > 0
+
+    const current = (): Snapshot => ({ points: currentLinePoints, closed: closedAsPolygon })
+    const restore = (s: Snapshot) => {
+        setCurrentLinePoints(s.points)
+        setClosedAsPolygon(s.closed)
+    }
     const record = () => {
-        historyRef.current.push({ points: currentLinePoints, closed: closedAsPolygon })
+        const snapshot = current()
+        setHistory(h => ({ ...h, undo: [...h.undo, snapshot], redo: [] }))
     }
 
     const addPointAtCrosshair = () => {
@@ -133,20 +146,24 @@ export default function MapCanvas({
     }
 
     const undo = () => {
-        const previous = historyRef.current.pop()
-        if (previous) {
-            setCurrentLinePoints(previous.points)
-            setClosedAsPolygon(previous.closed)
-            return
-        }
+        const previous = history.undo.at(-1)
         // Nothing recorded yet (editing an existing boundary): take its shape apart step by step
-        if (closedAsPolygon) {
-            setClosedAsPolygon(false)
-            return
-        }
-        if (currentLinePoints.length > 0) {
-            setCurrentLinePoints(currentLinePoints.slice(0, -1))
-        }
+        const fallback = !previous && (closedAsPolygon
+            ? { points: currentLinePoints, closed: false }
+            : currentLinePoints.length > 0 ? { points: currentLinePoints.slice(0, -1), closed: false } : undefined)
+        const target = previous || fallback
+        if (!target) return
+        const snapshot = current()
+        setHistory(h => ({ ...h, undo: previous ? h.undo.slice(0, -1) : h.undo, redo: [...h.redo, snapshot] }))
+        restore(target)
+    }
+
+    const redo = () => {
+        const next = history.redo.at(-1)
+        if (!next) return
+        const snapshot = current()
+        setHistory(h => ({ ...h, undo: [...h.undo, snapshot], redo: h.redo.slice(0, -1) }))
+        restore(next)
     }
 
     const closeAsPolygon = () => {
@@ -162,8 +179,14 @@ export default function MapCanvas({
             const target = e.target as HTMLElement | null
             if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName))) return
 
-            const isUndo = (e.key === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey) || e.key === 'Backspace' || e.key === 'Delete'
-            if (isUndo) {
+            const mod = e.ctrlKey || e.metaKey
+            const key = e.key.toLowerCase() // Shift turns 'z' into 'Z'
+            const isRedo = mod && ((key === 'z' && e.shiftKey) || key === 'y')
+            const isUndo = (mod && key === 'z' && !e.shiftKey) || e.key === 'Backspace' || e.key === 'Delete'
+            if (isRedo) {
+                e.preventDefault()
+                redo()
+            } else if (isUndo) {
                 e.preventDefault()
                 undo()
             } else if (e.key === 'Enter' && currentLinePoints.length > 0) {
@@ -173,7 +196,7 @@ export default function MapCanvas({
         }
         window.addEventListener('keydown', onKeyDown)
         return () => window.removeEventListener('keydown', onKeyDown)
-    }, [isDrawing, closedAsPolygon, currentLinePoints])
+    }, [isDrawing, closedAsPolygon, currentLinePoints, history])
 
     const isEmulatedMouse = () => Date.now() - lastTouchRef.current < TOUCH_MOUSE_GUARD_MS
 
@@ -337,6 +360,9 @@ export default function MapCanvas({
                 <div className={styles.actionButtons}>
                     <div onClick={undo} className={styles.undo}>
                         <FaUndo size={20} color="var(--text)" />
+                    </div>
+                    <div onClick={redo} className={`${styles.undo} ${canRedo ? '' : styles.disabled}`}>
+                        <FaRedo size={20} color="var(--text)" />
                     </div>
                     <div onClick={addPointAtCrosshair} className={`${styles.add} ${closedAsPolygon ? styles.disabled : ''}`}>
                         <FaPlus size={40} color="var(--text)" />

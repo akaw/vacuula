@@ -55,7 +55,7 @@ export function useMap({
 
     const {
         zoom, offset, isDragging, hasMoved,
-        handleMouseDown, handleMouseMove, handleMouseUp, handleWheel,
+        handleMouseDown, handleMouseMove, handleMouseUp, handleWheel, zoomBy,
         handleTouchStart, handleTouchMove, handleTouchEnd,
         centerView, setZoom, setOffset
     } = useCanvasViewport({ initialZoom: 4, initialOffset: { x: 0, y: 0 } })
@@ -64,7 +64,11 @@ export function useMap({
         const canvas = canvasRef.current
         if (!canvas || !cellsRef.current || !mapSize) return
         const ctx = canvas.getContext('2d')
-        if (!ctx) return
+        if (!ctx || !canvas.clientWidth) return
+        // The backing store is devicePixelRatio times the CSS size (see resizeToContainer);
+        // scale so all drawing code keeps working in CSS pixels.
+        const dpr = canvas.width / canvas.clientWidth
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
         drawMap(
             ctx, canvas, cellsRef.current, currentZoom, currentOffset, mapSize,
@@ -84,10 +88,45 @@ export function useMap({
         userInteractedRef.current = true
         handleTouchStart(e)
     }, [handleTouchStart])
-    const onWheel = useCallback((e: React.WheelEvent) => {
-        userInteractedRef.current = true
-        handleWheel(e)
-    }, [handleWheel])
+
+    // Wheel and Safari's trackpad gesture events are registered natively: React attaches
+    // wheel listeners as passive, so preventDefault() there can't stop the page from
+    // scrolling or (trackpad pinch) zooming as a whole.
+    useEffect(() => {
+        const canvas = canvasRef.current
+        if (!canvas) return
+
+        const onWheel = (e: WheelEvent) => {
+            e.preventDefault()
+            userInteractedRef.current = true
+            handleWheel(e, canvas.getBoundingClientRect())
+        }
+
+        // Safari reports trackpad pinch as non-standard gesture events instead of ctrl+wheel.
+        let lastScale = 1
+        const onGestureStart = (e: Event) => {
+            e.preventDefault()
+            lastScale = 1
+        }
+        const onGestureChange = (e: Event) => {
+            e.preventDefault()
+            const g = e as Event & { scale: number; clientX: number; clientY: number }
+            if (!g.scale) return
+            userInteractedRef.current = true
+            const rect = canvas.getBoundingClientRect()
+            zoomBy(g.scale / lastScale, g.clientX - rect.left, g.clientY - rect.top)
+            lastScale = g.scale
+        }
+
+        canvas.addEventListener('wheel', onWheel, { passive: false })
+        canvas.addEventListener('gesturestart', onGestureStart)
+        canvas.addEventListener('gesturechange', onGestureChange)
+        return () => {
+            canvas.removeEventListener('wheel', onWheel)
+            canvas.removeEventListener('gesturestart', onGestureStart)
+            canvas.removeEventListener('gesturechange', onGestureChange)
+        }
+    }, [handleWheel, zoomBy])
 
     const { data: persistantMapData, refresh: updatePersistantMapData } = usePersistentMap(mapId);
     const { data: cleaningData, refresh: updateCleaningData } = useCleaning(runId ?? '');
@@ -133,8 +172,11 @@ export function useMap({
 
         const resizeToContainer = () => {
             const { width, height } = parent.getBoundingClientRect()
-            canvas.width = width
-            canvas.height = height
+            // Sharp on HiDPI screens: the backing store gets devicePixelRatio times the
+            // CSS size, draw() scales back so coordinates stay in CSS pixels.
+            const dpr = window.devicePixelRatio || 1
+            canvas.width = Math.round(width * dpr)
+            canvas.height = Math.round(height * dpr)
 
             if (fitOnLoad && cellsRef.current && mapSize && !userInteractedRef.current) {
                 const fit = calcFitZoomAndOffset(
@@ -184,7 +226,6 @@ export function useMap({
             onMouseMove: handleMouseMove,
             onMouseUp: handleMouseUp,
             onMouseLeave: handleMouseUp,
-            onWheel,
             onTouchStart,
             onTouchMove: handleTouchMove,
             onTouchEnd: handleTouchEnd

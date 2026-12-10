@@ -61,7 +61,10 @@ export const DRAWING = {
     CLOSE_SNAP_PX: 12, // Mouse: clicking within this many screen pixels of the first point closes the polygon
     MIN_ZOOM: 1,
     MAX_ZOOM: 60,
-    ZOOM_FACTOR: 1.1,
+    WHEEL_ZOOM_SPEED: 0.002, // zoom = exp(-deltaY * speed): ~1.2x per mouse wheel notch
+    PINCH_WHEEL_ZOOM_SPEED: 0.01, // trackpad pinch (wheel + ctrlKey) sends small deltas
+    WHEEL_LINE_HEIGHT: 16, // px per line for wheel events in DOM_DELTA_LINE mode (Firefox)
+    MAX_WHEEL_STEP: 2, // cap the zoom change of a single wheel event
     PINCH_ZOOM_POWER: 0.5,
     MIN_MOVEMENT: 5, // Pixels before considering it a drag vs click
     RUN_OVERLAY_OPACITY: 0.55, // fallback only; the live value is --map-run-opacity (theme.css)

@@ -58,8 +58,8 @@ function getVisibleBounds(
     return {
         minX: Math.floor((-offset.x) / zoom),
         minY: Math.floor((-offset.y) / zoom),
-        maxX: Math.ceil((canvas.width - offset.x) / zoom),
-        maxY: Math.ceil((canvas.height - offset.y) / zoom)
+        maxX: Math.ceil((canvas.clientWidth - offset.x) / zoom),
+        maxY: Math.ceil((canvas.clientHeight - offset.y) / zoom)
     }
 }
 
@@ -113,12 +113,12 @@ export function drawMap(
     runOptions?: RunOverlayOptions,
     backgroundToken?: string
 ) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight)
 
     // The map is drawn like an image: always on its own background so the
     // wall/floor colours keep the same contrast in every app theme.
     ctx.fillStyle = backgroundToken ? readMapToken(backgroundToken) : COLORS.BACKGROUND
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight)
 
     const bounds = getVisibleBounds(canvas, zoom, offset)
 
@@ -404,8 +404,8 @@ export function drawCrosshair(
     ctx: CanvasRenderingContext2D,
     canvas: HTMLCanvasElement
 ) {
-    const cx = canvas.width / 2
-    const cy = canvas.height / 2
+    const cx = canvas.clientWidth / 2
+    const cy = canvas.clientHeight / 2
 
     ctx.strokeStyle = COLORS.CROSSHAIR
     ctx.lineWidth = 2

@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { Offset, TouchState } from './types'
 import { DRAWING } from './constants'
 import { getTouchDistance, getTouchAngle } from './utils'
+
+const clampZoom = (z: number) => Math.max(DRAWING.MIN_ZOOM, Math.min(DRAWING.MAX_ZOOM, z))
 
 interface Props {
     initialZoom: number
@@ -31,20 +33,27 @@ export const useCanvasViewport = ({
     // the truly-latest committed state, rather than the `zoom`/`offset` closed over when
     // this render's handleTouchMove was created — matters during fast pinches, where several
     // touchmove events can fire before React re-renders in between.
-    const zoomAt = (newZoom: number, centerX: number, centerY: number) => {
+    // newZoom may be a function of the latest zoom (wheel/trackpad: relative steps).
+    const zoomAt = useCallback((newZoom: number | ((prevZoom: number) => number), centerX: number, centerY: number) => {
         setZoom(prevZoom => {
+            const nextZoom = typeof newZoom === 'function' ? newZoom(prevZoom) : newZoom
             setOffset(prevOffset => {
                 const worldX = (centerX - prevOffset.x) / prevZoom
                 const worldY = (centerY - prevOffset.y) / prevZoom
 
                 return {
-                    x: centerX - worldX * newZoom,
-                    y: centerY - worldY * newZoom
+                    x: centerX - worldX * nextZoom,
+                    y: centerY - worldY * nextZoom
                 }
             })
-            return newZoom
+            return nextZoom
         })
-    }
+    }, [])
+
+    // Zoom by a relative factor around a point in canvas (CSS) pixels.
+    const zoomBy = useCallback((factor: number, centerX: number, centerY: number) => {
+        zoomAt(prevZoom => clampZoom(prevZoom * factor), centerX, centerY)
+    }, [zoomAt])
 
     // ─────────────────────────────
     // Mouse
@@ -81,23 +90,20 @@ export const useCanvasViewport = ({
         setHasMoved(false)
     }
 
-    const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-        e.preventDefault()
+    // Native WheelEvent: the caller registers it as a non-passive listener so
+    // preventDefault() actually stops page scroll/zoom. Mouse wheels send large steps
+    // (~100 px per notch), trackpads many small ones; the zoom follows deltaY
+    // proportionally so both feel right. Trackpad pinch arrives as a wheel event
+    // with ctrlKey set (Chrome, Firefox, Edge) and gets a higher sensitivity.
+    const handleWheel = useCallback((e: WheelEvent, rect: DOMRect) => {
+        let dy = e.deltaY
+        if (e.deltaMode === WheelEvent.DOM_DELTA_LINE) dy *= DRAWING.WHEEL_LINE_HEIGHT
+        else if (e.deltaMode === WheelEvent.DOM_DELTA_PAGE) dy *= rect.height
 
-        const rect = e.currentTarget.getBoundingClientRect()
-        const mouseX = e.clientX - rect.left
-        const mouseY = e.clientY - rect.top
-
-        const worldX = (mouseX - offset.x) / zoom
-        const worldY = (mouseY - offset.y) / zoom
-        const factor = e.deltaY < 0 ? DRAWING.ZOOM_FACTOR : 1 / DRAWING.ZOOM_FACTOR
-        const newZoom = Math.max(DRAWING.MIN_ZOOM, Math.min(DRAWING.MAX_ZOOM, zoom * factor))
-        const newOffsetX = mouseX - worldX * newZoom
-        const newOffsetY = mouseY - worldY * newZoom
-
-        setZoom(newZoom)
-        setOffset({ x: newOffsetX, y: newOffsetY })
-    }
+        const speed = e.ctrlKey ? DRAWING.PINCH_WHEEL_ZOOM_SPEED : DRAWING.WHEEL_ZOOM_SPEED
+        const factor = Math.min(DRAWING.MAX_WHEEL_STEP, Math.max(1 / DRAWING.MAX_WHEEL_STEP, Math.exp(-dy * speed)))
+        zoomBy(factor, e.clientX - rect.left, e.clientY - rect.top)
+    }, [zoomBy])
 
     // ─────────────────────────────
     // Touch
@@ -153,10 +159,7 @@ export const useCanvasViewport = ({
             if (distance > DRAWING.MIN_PINCH_DISTANCE) {
                 const ratio = distance / touchStart.distance
 
-                const newZoom = Math.max(
-                    DRAWING.MIN_ZOOM,
-                    Math.min(DRAWING.MAX_ZOOM, zoom * Math.pow(ratio, DRAWING.PINCH_ZOOM_POWER))
-                )
+                const newZoom = clampZoom(zoom * Math.pow(ratio, DRAWING.PINCH_ZOOM_POWER))
 
                 const centerX = (t[0].clientX + t[1].clientX) / 2 - rect.left
                 const centerY = (t[0].clientY + t[1].clientY) / 2 - rect.top
@@ -220,6 +223,7 @@ export const useCanvasViewport = ({
         handleMouseMove,
         handleMouseUp,
         handleWheel,
+        zoomBy,
         handleTouchStart,
         handleTouchMove,
         handleTouchEnd,

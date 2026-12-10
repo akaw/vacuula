@@ -1,6 +1,7 @@
 import { GEN3_COMMANDS } from '../../http/gen3'
 import type { Neato } from '../../types'
 import type { NoGoLine, Point, Zone } from './types'
+import { DRAWING } from './constants'
 
 // RLE Decode helper
 export function decodeRLE(rle: Array<any>) {
@@ -47,6 +48,80 @@ export function getCrosshairWorldCoords(canvasRef: React.RefObject<HTMLCanvasEle
 // clicking, so the centre crosshair (and the "+" button) only matter with touch.
 export function hasCoarsePointer(): boolean {
     return window.matchMedia('(any-pointer: coarse)').matches
+}
+
+// True when the device has a mouse/trackpad. Gates the mouse-only vertex handles.
+export function hasFinePointer(): boolean {
+    return window.matchMedia('(any-pointer: fine)').matches
+}
+
+type ScreenPos = { x: number; y: number }
+type Viewport = { zoom: number; offset: { x: number; y: number }; mapSize: { width: number; height: number } }
+
+export function toScreen(p: Point, { zoom, offset, mapSize }: Viewport): ScreenPos {
+    return { x: offset.x + p[0] * mapSize.width * zoom, y: offset.y + p[1] * mapSize.height * zoom }
+}
+
+function distToSegment(p: ScreenPos, a: ScreenPos, b: ScreenPos): number {
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const len2 = dx * dx + dy * dy
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2))
+    return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
+
+function pointInPolygon(p: ScreenPos, poly: ScreenPos[]): boolean {
+    let inside = false
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[i], b = poly[j]
+        if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside
+    }
+    return inside
+}
+
+// Edge midpoints of a boundary being edited: edge i runs from vertex i to i+1
+// (and back to 0 when closed). A new vertex for edge i is inserted at index i+1.
+export function edgeMidpoints(pts: Point[], closed: boolean): Point[] {
+    const edges = closed && pts.length > 2 ? pts.length : pts.length - 1
+    const mids: Point[] = []
+    for (let i = 0; i < edges; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length]
+        mids.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])
+    }
+    return mids
+}
+
+export type EditHandle = { kind: 'vertex' | 'midpoint'; index: number }
+
+// Vertex handles win over midpoints; the last vertex wins on overlap (it is drawn on top).
+export function hitTestHandle(pts: Point[], closed: boolean, pos: ScreenPos, vp: Viewport): EditHandle | undefined {
+    for (let i = pts.length - 1; i >= 0; i--) {
+        const s = toScreen(pts[i], vp)
+        if (Math.hypot(s.x - pos.x, s.y - pos.y) <= DRAWING.HANDLE_HIT_PX) return { kind: 'vertex', index: i }
+    }
+    const mids = edgeMidpoints(pts, closed)
+    for (let i = 0; i < mids.length; i++) {
+        const s = toScreen(mids[i], vp)
+        if (Math.hypot(s.x - pos.x, s.y - pos.y) <= DRAWING.HANDLE_HIT_PX) return { kind: 'midpoint', index: i }
+    }
+    return undefined
+}
+
+// Which boundary is at this screen position: lines and zone outlines first (they are
+// thin and drawn on top), then zone interiors, topmost (last drawn) first.
+export function hitTestBoundary(boundaries: (NoGoLine | Zone)[], pos: ScreenPos, vp: Viewport): string | undefined {
+    const ordered = [...boundaries.filter(b => b.type === 'polygon'), ...boundaries.filter(b => b.type === 'polyline')].reverse()
+    for (const b of ordered) {
+        const pts = b.vertices.map(v => toScreen(v, vp))
+        const segments = b.type === 'polygon' ? pts.length : pts.length - 1
+        for (let i = 0; i < segments; i++) {
+            if (distToSegment(pos, pts[i], pts[(i + 1) % pts.length]) <= DRAWING.BOUNDARY_HIT_PX) return b.id
+        }
+    }
+    for (const b of ordered) {
+        if (b.type === 'polygon' && b.vertices.length > 2 && pointInPolygon(pos, b.vertices.map(v => toScreen(v, vp)))) return b.id
+    }
+    return undefined
 }
 
 export function calcRelevancy(vertices: Point[]): Point {

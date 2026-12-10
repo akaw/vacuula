@@ -398,6 +398,85 @@ export function drawPreviewSegment(
     }
 }
 
+// Mouse editing: a draggable handle on every vertex and a smaller one on every edge
+// midpoint (drag or click it to insert a vertex). The hovered handle is drawn larger.
+export function drawEditHandles(
+    ctx: CanvasRenderingContext2D,
+    pts: Point[],
+    midpoints: Point[],
+    hovered: { kind: 'vertex' | 'midpoint'; index: number } | undefined,
+    zoom: number,
+    offset: { x: number; y: number },
+    mapSize: { height: number, width: number },
+) {
+    const sx = mapSize.width * zoom
+    const sy = mapSize.height * zoom
+    const handle = (p: Point, radius: number, filled: boolean) => {
+        ctx.beginPath()
+        ctx.arc(offset.x + p[0] * sx, offset.y + p[1] * sy, radius, 0, Math.PI * 2)
+        ctx.fillStyle = filled ? COLORS.IN_PROGRESS : COLORS.BACKGROUND
+        ctx.fill()
+        ctx.stroke()
+    }
+
+    ctx.save()
+    ctx.strokeStyle = COLORS.IN_PROGRESS
+    ctx.lineWidth = 2
+
+    ctx.globalAlpha = 0.75
+    midpoints.forEach((p, i) => {
+        const isHovered = hovered?.kind === 'midpoint' && hovered.index === i
+        handle(p, DRAWING.MIDPOINT_HANDLE_RADIUS * (isHovered ? 1.5 : 1), isHovered)
+    })
+
+    ctx.globalAlpha = 1
+    pts.forEach((p, i) => {
+        const isHovered = hovered?.kind === 'vertex' && hovered.index === i
+        handle(p, DRAWING.VERTEX_HANDLE_RADIUS * (isHovered ? 1.4 : 1), true)
+    })
+    ctx.restore()
+}
+
+// Hovered / selected boundary: a wide translucent halo in its own colour under a
+// normal-width outline, so it stands out without changing its look.
+export function drawBoundaryHighlight(
+    ctx: CanvasRenderingContext2D,
+    boundary: Zone | NoGoLine,
+    zoom: number,
+    offset: { x: number; y: number },
+    mapSize: { height: number, width: number },
+) {
+    if (boundary.vertices.length < 2) return
+    const sx = mapSize.width * zoom
+    const sy = mapSize.height * zoom
+    const color = normalizeHex(boundary.color) ?? COLORS.LINE_COLOR
+    const baseWidth = Math.max(DRAWING.MIN_LINE_WIDTH, zoom * DRAWING.POLYLINE_LINE_WIDTH_SCALE)
+
+    ctx.save()
+    ctx.beginPath()
+    boundary.vertices.forEach((p, i) => {
+        const x = offset.x + p[0] * sx
+        const y = offset.y + p[1] * sy
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+    })
+    if (boundary.type === 'polygon') {
+        ctx.closePath()
+        ctx.fillStyle = withAlpha(boundary.color, DRAWING.ZONE_FILL_ALPHA, COLORS.POLYGON_FILL)
+        ctx.fill()
+    }
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = color
+    ctx.globalAlpha = 0.35
+    ctx.lineWidth = baseWidth + 10
+    ctx.stroke()
+    ctx.globalAlpha = 1
+    ctx.lineWidth = baseWidth
+    ctx.stroke()
+    ctx.restore()
+}
+
 /* ---------------- CROSSHAIR ---------------- */
 
 export function drawCrosshair(

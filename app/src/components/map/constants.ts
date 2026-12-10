@@ -58,6 +58,10 @@ export const DRAWING = {
     CELL_OVERLAP_OFF: 0.8,
     MIN_LINE_WIDTH: 2,
     CLOSE_THRESHOLD: 0.02, // Normalized distance threshold for polygon closing
+    VERTEX_HANDLE_RADIUS: 6, // mouse editing: draggable vertex handle
+    MIDPOINT_HANDLE_RADIUS: 4, // mouse editing: edge midpoint, drag or click to insert a vertex
+    HANDLE_HIT_PX: 9, // grab distance for vertex/midpoint handles
+    BOUNDARY_HIT_PX: 8, // click/hover distance to a line or zone outline
     CLOSE_SNAP_PX: 12, // Mouse: clicking within this many screen pixels of the first point closes the polygon
     MIN_ZOOM: 1,
     MAX_ZOOM: 60,

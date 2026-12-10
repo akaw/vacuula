@@ -18,7 +18,7 @@ import { useTranslation } from 'react-i18next'
 import i18n from '../../i18n'
 import { useGetPromotedFloorplan } from '../../utils/floormaps'
 import type { NoGoLine, Point, UseState, Zone } from '../../components/map/types'
-import { drawZones, drawNoGoLines, drawBase, drawCrosshair, drawInProgressPolyline, onDockImageReady } from '../../components/map/drawingFunctions'
+import { drawZones, drawNoGoLines, drawBase, drawCrosshair, drawInProgressPolyline, drawBoundaryHighlight, onDockImageReady } from '../../components/map/drawingFunctions'
 import { calcRelevancy, hasCoarsePointer, upsertPreserveOrder } from '../../components/map/utils'
 import { normalizeHex, pickUnusedPreset, withAlpha } from '../../components/map/color'
 import ColorPicker from '../../components/colorPicker/ColorPicker'
@@ -52,6 +52,8 @@ export default () => {
     const [mode, setMode] = useState<MapMode>('maps')
     const [returnFromEditMode, SetReturnFromEditMode] = useState<'boundaries' | 'boundary-info'>('boundaries')
     const [activeBoundaryId, setActiveBoundaryId] = useState<string | undefined>(undefined);
+    // Boundary under the mouse, on the map or in the list; highlighted on the map
+    const [hoveredBoundaryId, setHoveredBoundaryId] = useState<string>()
 
     const { robot } = useRobot()
     // Desktop: the drawer is a fixed side panel, so it is never "closed to draw"
@@ -88,6 +90,13 @@ export default () => {
         drawZones(ctx, showBoundaries.filter(b => b.type === 'polygon'), currentZoom, currentOffset, mapSize)
         drawNoGoLines(ctx, showBoundaries.filter(b => b.type === 'polyline'), currentZoom, currentOffset, mapSize)
 
+        if (mode === 'boundaries' || mode === 'boundary-info') {
+            const highlighted = new Set([hoveredBoundaryId, mode === 'boundary-info' ? activeBoundaryId : undefined])
+            for (const b of boundaries) {
+                if (highlighted.has(b.id)) drawBoundaryHighlight(ctx, b, currentZoom, currentOffset, mapSize)
+            }
+        }
+
         // TODO: rework this base drawing, very hacky for quick release...
         const map = persistentMaps?.find(p => p.id === persistentMap)
         const baseData = map?.base
@@ -113,7 +122,7 @@ export default () => {
                 drawInProgressPolyline(ctx, currentLinePoints, currentZoom, currentOffset, mapSize)
             }
         }
-    }, [boundaries, activeBoundaryId, mode, currentLinePoints, closedAsPolygon, editForm.color, persistentMaps, persistentMap, dockReady])
+    }, [boundaries, activeBoundaryId, hoveredBoundaryId, mode, currentLinePoints, closedAsPolygon, editForm.color, persistentMaps, persistentMap, dockReady])
 
     // Fetch boundaries when persistentMap changes
     useEffect(() => {
@@ -176,6 +185,8 @@ export default () => {
     // mode changes
     useEffect(() => {
         if (mode === 'boundaries') setActiveBoundaryId(undefined)
+        // list rows unmount on a mode change without firing mouseleave
+        setHoveredBoundaryId(undefined)
         if (mode === 'map-edit') {
             const pmap = persistentMaps?.find(p => p.id === persistentMap)
             if (!pmap) return;
@@ -237,6 +248,16 @@ export default () => {
         setActiveBoundaryId(id)
     }
 
+    // Click/tap on the map: a boundary opens its details, empty map closes them again
+    const selectBoundary = (id: string | undefined) => {
+        if (id) {
+            openInfo(id)
+            setDrawerOpen(true)
+        } else if (mode === 'boundary-info') {
+            setMode('boundaries')
+        }
+    }
+
     const openEdit = (id: string) => {
         if (mode !== 'boundaries' && mode !== 'boundary-info') return;
         SetReturnFromEditMode(mode)
@@ -292,6 +313,10 @@ export default () => {
                         closedAsPolygon={closedAsPolygon}
                         setClosedAsPolygon={setClosedAsPolygon}
                         setDrawerOpen={setDrawerOpen}
+                        boundaries={boundaries}
+                        hoveredBoundaryId={hoveredBoundaryId}
+                        onHoverBoundary={setHoveredBoundaryId}
+                        onSelectBoundary={selectBoundary}
                     />
                 ) : (
                     <canvas className={styles.canvas} />
@@ -436,7 +461,8 @@ export default () => {
 
                         <div className={styles.featureList}>
                             {boundaries.map((item, i) => (
-                                <div key={i} className={styles.item} style={{ background: withAlpha(item.color, 0.13) }} onClick={() => openInfo(item.id)}>
+                                <div key={i} className={styles.item} style={{ background: withAlpha(item.color, 0.13) }} onClick={() => openInfo(item.id)}
+                                    onMouseEnter={() => setHoveredBoundaryId(item.id)} onMouseLeave={() => setHoveredBoundaryId(undefined)}>
                                     <div className={styles.info}>
                                         <span>{item.name}</span>
                                         <span className={styles.type} style={{ color: normalizeHex(item.color) ?? undefined }}>

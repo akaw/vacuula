@@ -3,14 +3,17 @@ import styles from './map.module.scss'
 import { FaPlus, FaUndo } from 'react-icons/fa'
 import { PiBoundingBox } from 'react-icons/pi'
 import { DRAWING } from '../../components/map/constants'
-import type { Point, UseState } from '../../components/map/types'
-import { getCrosshairWorldCoords, getWorldCoords } from '../../components/map/utils'
+import type { NoGoLine, Point, UseState, Zone } from '../../components/map/types'
+import { edgeMidpoints, getCrosshairWorldCoords, getWorldCoords, hasFinePointer, hitTestBoundary, hitTestHandle } from '../../components/map/utils'
 import { useMap, type ExtraDrawFn } from '../../components/map/useMap'
-import { drawPreviewSegment } from '../../components/map/drawingFunctions'
+import { drawEditHandles, drawPreviewSegment } from '../../components/map/drawingFunctions'
 
 // Single source of truth for the page's mode union — map.tsx imports this rather
 // than declaring its own copy.
 export type MapMode = 'maps' | 'map-edit' | 'boundaries' | 'boundary-info' | 'boundary-edit'
+
+// Modes in which clicking/tapping a boundary on the map selects it
+const SELECTABLE_MODES: MapMode[] = ['boundaries', 'boundary-info']
 
 // Browsers fire emulated mouse events right after a tap. Mouse input arriving within
 // this window after a touch is ignored, so a tap doesn't also count as a click.
@@ -27,7 +30,14 @@ interface MapCanvasProps {
     closedAsPolygon: boolean
     setClosedAsPolygon: UseState<boolean>
     setDrawerOpen: (open: boolean) => void
+    boundaries: (NoGoLine | Zone)[]
+    hoveredBoundaryId?: string
+    onHoverBoundary: (id: string | undefined) => void
+    // id of the boundary that was clicked, undefined for a click on empty map
+    onSelectBoundary: (id: string | undefined) => void
 }
+
+type Pos = { x: number; y: number }
 
 // Owns everything that genuinely can't exist without a selected map: the hook, the
 // canvas element + its pan/zoom handlers, and the boundary-drawing action buttons
@@ -36,7 +46,9 @@ interface MapCanvasProps {
 // Two ways to draw a boundary:
 // - touch: pan the map under the centre crosshair, tap (or press "+") to add a point
 // - mouse: click on the map to add a point at the cursor, click the first point to
-//   close a zone; Backspace / Ctrl+Z undo, Enter finishes drawing
+//   close a zone; drag a vertex to move it, drag/click an edge midpoint to insert one,
+//   right-click a vertex to delete it; Backspace / Ctrl+Z undo, Enter finishes drawing
+// Outside drawing, clicking or tapping a boundary selects it.
 export default function MapCanvas({
     mapId,
     runId,
@@ -47,19 +59,30 @@ export default function MapCanvas({
     setCurrentLinePoints,
     closedAsPolygon,
     setClosedAsPolygon,
-    setDrawerOpen
+    setDrawerOpen,
+    boundaries,
+    hoveredBoundaryId,
+    onHoverBoundary,
+    onSelectBoundary
 }: MapCanvasProps) {
     // TODO: decide on how exactly i want this to work, for now just show the button if there is at least 3 points.
     const [showCloseAsPolygon, setShowCloseAsPolygon] = useState(false)
 
-    // Mouse position in canvas pixels, for the preview segment; undefined when the cursor is off the map
-    const [cursor, setCursor] = useState<{ x: number; y: number }>()
+    // Mouse position in canvas pixels while drawing; undefined when the cursor is off the map
+    const [cursor, setCursor] = useState<Pos>()
     const lastTouchRef = useRef(0)
 
-    const isDrawing = mode === 'boundary-edit'
+    // Vertex being dragged with the mouse. `moved` tells a drag from a click on the handle.
+    const vertexDragRef = useRef<{ index: number; start: Pos; moved: boolean } | null>(null)
+    const [draggedVertex, setDraggedVertex] = useState<number>()
 
-    const isNearFirstPoint = (pos: { x: number; y: number } | undefined, z: number, off: { x: number; y: number }, size: { width: number; height: number }) => {
-        if (!pos || currentLinePoints.length < 3 || closedAsPolygon) return false
+    const isDrawing = mode === 'boundary-edit'
+    const isSelectable = SELECTABLE_MODES.includes(mode)
+    const showHandles = isDrawing && hasFinePointer()
+    const canClose = currentLinePoints.length > 2 && !closedAsPolygon
+
+    const isNearFirstPoint = (pos: Pos | undefined, z: number, off: Pos, size: { width: number; height: number }) => {
+        if (!pos || !canClose) return false
         const [fx, fy] = currentLinePoints[0]
         const dx = off.x + fx * size.width * z - pos.x
         const dy = off.y + fy * size.height * z - pos.y
@@ -68,9 +91,21 @@ export default function MapCanvas({
 
     const drawWithPreview = useCallback<ExtraDrawFn>((ctx, canvas, z, off, size) => {
         extraDraw?.(ctx, canvas, z, off, size)
-        if (!isDrawing || closedAsPolygon || !cursor) return
-        drawPreviewSegment(ctx, currentLinePoints, cursor, isNearFirstPoint(cursor, z, off, size), z, off, size)
-    }, [extraDraw, redrawKey, isDrawing, closedAsPolygon, cursor, currentLinePoints])
+        if (!isDrawing) return
+
+        const vp = { zoom: z, offset: off, mapSize: size }
+        const hovered = showHandles && cursor && draggedVertex === undefined
+            ? hitTestHandle(currentLinePoints, closedAsPolygon, cursor, vp)
+            : undefined
+        const onFirstToClose = hovered?.kind === 'vertex' && hovered.index === 0 && canClose
+
+        if (showHandles) {
+            drawEditHandles(ctx, currentLinePoints, edgeMidpoints(currentLinePoints, closedAsPolygon), hovered, z, off, size)
+        }
+        if (!closedAsPolygon && cursor && draggedVertex === undefined && (!hovered || onFirstToClose)) {
+            drawPreviewSegment(ctx, currentLinePoints, cursor, isNearFirstPoint(cursor, z, off, size), z, off, size)
+        }
+    }, [extraDraw, redrawKey, isDrawing, showHandles, closedAsPolygon, cursor, currentLinePoints, draggedVertex])
 
     const { canvasRef, mapSize, zoom, offset, isDragging, hasMoved, canvasHandlers } = useMap({
         mapId,
@@ -79,6 +114,8 @@ export default function MapCanvas({
         redrawKey: drawWithPreview,
         backgroundToken: '--map-editor-bg'
     })
+
+    const viewport = mapSize && { zoom, offset, mapSize }
 
     const addPointAtCrosshair = () => {
         const coords = getCrosshairWorldCoords(canvasRef, offset, zoom, mapSize)
@@ -122,33 +159,97 @@ export default function MapCanvas({
 
     const isEmulatedMouse = () => Date.now() - lastTouchRef.current < TOUCH_MOUSE_GUARD_MS
 
-    const toCanvasPos = (e: React.MouseEvent<HTMLCanvasElement>) => {
-        const rect = e.currentTarget.getBoundingClientRect()
+    const toCanvasPos = (e: { clientX: number; clientY: number }): Pos => {
+        const rect = canvasRef.current!.getBoundingClientRect()
         return { x: e.clientX - rect.left, y: e.clientY - rect.top }
     }
 
+    const endVertexDrag = () => {
+        vertexDragRef.current = null
+        setDraggedVertex(undefined)
+    }
+
+    // A press on a vertex or edge midpoint starts editing it instead of panning the map.
+    const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        if (showHandles && viewport && e.button === 0 && !isEmulatedMouse()) {
+            const pos = toCanvasPos(e)
+            const hit = hitTestHandle(currentLinePoints, closedAsPolygon, pos, viewport)
+            if (hit) {
+                let index = hit.index
+                if (hit.kind === 'midpoint') {
+                    // Insert the new vertex right away, so a plain click on a midpoint also adds it
+                    index = hit.index + 1
+                    const mid = edgeMidpoints(currentLinePoints, closedAsPolygon)[hit.index]
+                    setCurrentLinePoints(prev => [...prev.slice(0, index), mid, ...prev.slice(index)])
+                }
+                vertexDragRef.current = { index, start: pos, moved: false }
+                setDraggedVertex(index)
+                return
+            }
+        }
+        canvasHandlers.onMouseDown(e)
+    }
+
     const onMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        const drag = vertexDragRef.current
+        if (drag && mapSize) {
+            const pos = toCanvasPos(e)
+            if (!drag.moved && Math.hypot(pos.x - drag.start.x, pos.y - drag.start.y) < DRAWING.MIN_MOVEMENT) return
+            drag.moved = true
+            const coords = getWorldCoords(pos.x, pos.y, offset, zoom, mapSize)
+            setCurrentLinePoints(prev => prev.map((p, i) => i === drag.index ? coords : p))
+            setCursor(pos)
+            return
+        }
+
         canvasHandlers.onMouseMove(e)
-        if (isDrawing && !isEmulatedMouse()) setCursor(toCanvasPos(e))
+        if (isEmulatedMouse()) return
+        if (isDrawing) setCursor(toCanvasPos(e))
+        else if (isSelectable && viewport && !isDragging) onHoverBoundary(hitTestBoundary(boundaries, toCanvasPos(e), viewport))
     }
 
     const onMouseLeave = () => {
+        if (vertexDragRef.current) endVertexDrag()
         canvasHandlers.onMouseLeave()
         setCursor(undefined)
+        if (isSelectable) onHoverBoundary(undefined)
     }
 
-    // A click without panning adds a point at the cursor, or closes the zone on the first point.
+    // A click without panning: while drawing it adds a point at the cursor (or closes the
+    // zone on the first point), otherwise it selects the boundary under the cursor.
     const onMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        const drag = vertexDragRef.current
+        if (drag) {
+            endVertexDrag()
+            if (!drag.moved && drag.index === 0 && canClose) closeAsPolygon()
+            return
+        }
+
         const wasClick = isDragging && !hasMoved && e.button === 0
         canvasHandlers.onMouseUp()
-        if (!isDrawing || !wasClick || !mapSize || closedAsPolygon || isEmulatedMouse()) return
+        if (!wasClick || !mapSize || !viewport || isEmulatedMouse()) return
 
         const pos = toCanvasPos(e)
+        if (isSelectable) {
+            onSelectBoundary(hitTestBoundary(boundaries, pos, viewport))
+            return
+        }
+        if (!isDrawing || closedAsPolygon) return
         if (isNearFirstPoint(pos, zoom, offset, mapSize)) {
             closeAsPolygon()
             return
         }
         setCurrentLinePoints(prev => [...prev, getWorldCoords(pos.x, pos.y, offset, zoom, mapSize)])
+    }
+
+    // Right-click on a vertex deletes it. A zone left with fewer than 3 vertices becomes a line again.
+    const onContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        if (!showHandles || !viewport) return
+        const hit = hitTestHandle(currentLinePoints, closedAsPolygon, toCanvasPos(e), viewport)
+        if (hit?.kind !== 'vertex') return
+        e.preventDefault()
+        if (closedAsPolygon && currentLinePoints.length <= 3) setClosedAsPolygon(false)
+        setCurrentLinePoints(prev => prev.filter((_, i) => i !== hit.index))
     }
 
     const onTouchStart = (e: React.TouchEvent) => {
@@ -171,12 +272,20 @@ export default function MapCanvas({
     const onTouchEnd = (e: React.TouchEvent) => {
         lastTouchRef.current = Date.now()
         canvasHandlers.onTouchEnd(e)
-        if (isDrawing && !hasMoved) addPointAtCrosshair()
+        if (hasMoved) return
+        if (isDrawing) addPointAtCrosshair()
+        else if (isSelectable && viewport && e.touches.length === 0 && e.changedTouches.length === 1) {
+            onSelectBoundary(hitTestBoundary(boundaries, toCanvasPos(e.changedTouches[0]), viewport))
+        }
     }
 
     const getCursor = () => {
-        if (!isDrawing) return isDragging ? 'grabbing' : 'grab'
-        if (isDragging && hasMoved) return 'grabbing'
+        if (draggedVertex !== undefined || (isDragging && hasMoved)) return 'grabbing'
+        if (!isDrawing) return isSelectable && hoveredBoundaryId ? 'pointer' : isDragging ? 'grabbing' : 'grab'
+
+        const hovered = showHandles && cursor && viewport ? hitTestHandle(currentLinePoints, closedAsPolygon, cursor, viewport) : undefined
+        if (hovered?.kind === 'vertex') return hovered.index === 0 && canClose ? 'pointer' : 'grab'
+        if (hovered?.kind === 'midpoint') return 'copy'
         return mapSize && isNearFirstPoint(cursor, zoom, offset, mapSize) ? 'pointer' : 'crosshair'
     }
 
@@ -185,10 +294,11 @@ export default function MapCanvas({
             <canvas
                 ref={canvasRef}
                 className={styles.canvas}
-                onMouseDown={canvasHandlers.onMouseDown}
+                onMouseDown={onMouseDown}
                 onMouseMove={onMouseMove}
                 onMouseUp={onMouseUp}
                 onMouseLeave={onMouseLeave}
+                onContextMenu={onContextMenu}
                 onTouchStart={onTouchStart}
                 onTouchMove={onTouchMove}
                 onTouchEnd={onTouchEnd}
@@ -206,7 +316,7 @@ export default function MapCanvas({
                     <div onClick={addPointAtCrosshair} className={`${styles.add} ${closedAsPolygon ? styles.disabled : ''}`}>
                         <FaPlus size={40} color="var(--text)" />
                     </div>
-                    <div onClick={closeAsPolygon} className={`${styles.closePolygon} ${((currentLinePoints.length > 2) && !closedAsPolygon) ? '' : styles.disabled}`}>
+                    <div onClick={closeAsPolygon} className={`${styles.closePolygon} ${canClose ? '' : styles.disabled}`}>
                         <PiBoundingBox size={20} color="var(--text)" />
                     </div>
                 </div>

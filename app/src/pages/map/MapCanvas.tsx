@@ -72,8 +72,9 @@ export default function MapCanvas({
     const [cursor, setCursor] = useState<Pos>()
     const lastTouchRef = useRef(0)
 
-    // Vertex being dragged with the mouse. `moved` tells a drag from a click on the handle.
-    const vertexDragRef = useRef<{ index: number; start: Pos; moved: boolean } | null>(null)
+    // Vertex being dragged with the mouse. `moved` tells a drag from a click on the handle;
+    // `recorded` is set once the drag has its undo snapshot (a midpoint insert already has one).
+    const vertexDragRef = useRef<{ index: number; start: Pos; moved: boolean; recorded: boolean } | null>(null)
     const [draggedVertex, setDraggedVertex] = useState<number>()
 
     const isDrawing = mode === 'boundary-edit'
@@ -117,12 +118,28 @@ export default function MapCanvas({
 
     const viewport = mapSize && { zoom, offset, mapSize }
 
+    // Undo history: a snapshot of the shape before each edit (add, close, move, insert,
+    // delete), so every step can be taken back. Starts empty each time drawing starts.
+    const historyRef = useRef<{ points: Point[]; closed: boolean }[]>([])
+    useEffect(() => { historyRef.current = [] }, [isDrawing])
+    const record = () => {
+        historyRef.current.push({ points: currentLinePoints, closed: closedAsPolygon })
+    }
+
     const addPointAtCrosshair = () => {
+        record()
         const coords = getCrosshairWorldCoords(canvasRef, offset, zoom, mapSize)
         setCurrentLinePoints(prev => [...prev, coords])
     }
 
     const undo = () => {
+        const previous = historyRef.current.pop()
+        if (previous) {
+            setCurrentLinePoints(previous.points)
+            setClosedAsPolygon(previous.closed)
+            return
+        }
+        // Nothing recorded yet (editing an existing boundary): take its shape apart step by step
         if (closedAsPolygon) {
             setClosedAsPolygon(false)
             return
@@ -133,6 +150,7 @@ export default function MapCanvas({
     }
 
     const closeAsPolygon = () => {
+        record()
         setClosedAsPolygon(true)
         setDrawerOpen(true)
     }
@@ -177,12 +195,13 @@ export default function MapCanvas({
             if (hit) {
                 let index = hit.index
                 if (hit.kind === 'midpoint') {
+                    record()
                     // Insert the new vertex right away, so a plain click on a midpoint also adds it
                     index = hit.index + 1
                     const mid = edgeMidpoints(currentLinePoints, closedAsPolygon)[hit.index]
                     setCurrentLinePoints(prev => [...prev.slice(0, index), mid, ...prev.slice(index)])
                 }
-                vertexDragRef.current = { index, start: pos, moved: false }
+                vertexDragRef.current = { index, start: pos, moved: false, recorded: hit.kind === 'midpoint' }
                 setDraggedVertex(index)
                 return
             }
@@ -196,6 +215,10 @@ export default function MapCanvas({
             const pos = toCanvasPos(e)
             if (!drag.moved && Math.hypot(pos.x - drag.start.x, pos.y - drag.start.y) < DRAWING.MIN_MOVEMENT) return
             drag.moved = true
+            if (!drag.recorded) {
+                record()
+                drag.recorded = true
+            }
             const coords = getWorldCoords(pos.x, pos.y, offset, zoom, mapSize)
             setCurrentLinePoints(prev => prev.map((p, i) => i === drag.index ? coords : p))
             setCursor(pos)
@@ -239,6 +262,7 @@ export default function MapCanvas({
             closeAsPolygon()
             return
         }
+        record()
         setCurrentLinePoints(prev => [...prev, getWorldCoords(pos.x, pos.y, offset, zoom, mapSize)])
     }
 
@@ -248,6 +272,7 @@ export default function MapCanvas({
         const hit = hitTestHandle(currentLinePoints, closedAsPolygon, toCanvasPos(e), viewport)
         if (hit?.kind !== 'vertex') return
         e.preventDefault()
+        record()
         if (closedAsPolygon && currentLinePoints.length <= 3) setClosedAsPolygon(false)
         setCurrentLinePoints(prev => prev.filter((_, i) => i !== hit.index))
     }

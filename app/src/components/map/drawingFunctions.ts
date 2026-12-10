@@ -356,6 +356,48 @@ export function drawInProgressPolyline(
     }
 }
 
+// Mouse drawing: dashed segment from the last placed point to the cursor. When the
+// cursor snaps to the first point, that point gets a ring to show a click closes the zone.
+export function drawPreviewSegment(
+    ctx: CanvasRenderingContext2D,
+    pts: Point[],
+    cursor: { x: number; y: number },
+    snapToFirst: boolean,
+    zoom: number,
+    offset: { x: number; y: number },
+    mapSize: { height: number, width: number },
+) {
+    if (!pts.length) return
+
+    const sx = mapSize.width * zoom
+    const sy = mapSize.height * zoom
+    const toScreen = (p: Point) => ({ x: offset.x + p[0] * sx, y: offset.y + p[1] * sy })
+    const last = toScreen(pts[pts.length - 1])
+    const first = toScreen(pts[0])
+    const target = snapToFirst ? first : cursor
+
+    ctx.save()
+    ctx.strokeStyle = COLORS.IN_PROGRESS
+    ctx.lineWidth = Math.max(DRAWING.MIN_LINE_WIDTH, zoom * DRAWING.IN_PROGRESS_LINE_WIDTH_SCALE)
+    ctx.globalAlpha = 0.7
+    ctx.setLineDash([6, 6])
+    ctx.beginPath()
+    ctx.moveTo(last.x, last.y)
+    ctx.lineTo(target.x, target.y)
+    ctx.stroke()
+    ctx.restore()
+
+    if (snapToFirst) {
+        ctx.save()
+        ctx.strokeStyle = COLORS.IN_PROGRESS
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        ctx.arc(first.x, first.y, DRAWING.CLOSE_SNAP_PX, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.restore()
+    }
+}
+
 /* ---------------- CROSSHAIR ---------------- */
 
 export function drawCrosshair(

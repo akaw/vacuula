@@ -56,6 +56,11 @@
     .add {
         background: $accent;
         padding: 3rem;
+
+        // Mouse-only devices place points by clicking on the map instead.
+        @media not all and (any-pointer: coarse) {
+            display: none;
+        }
     }
 
     .cancel {

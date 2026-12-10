@@ -43,6 +43,12 @@ export function getCrosshairWorldCoords(canvasRef: React.RefObject<HTMLCanvasEle
     return getWorldCoords(centerX, centerY, offset, zoom, mapSize)
 }
 
+// True when the device has any touch-like input. Mouse-only desktops place points by
+// clicking, so the centre crosshair (and the "+" button) only matter with touch.
+export function hasCoarsePointer(): boolean {
+    return window.matchMedia('(any-pointer: coarse)').matches
+}
+
 export function calcRelevancy(vertices: Point[]): Point {
     const x = vertices.reduce((sum, v) => sum + v[0], 0) / vertices.length;
     const y = vertices.reduce((sum, v) => sum + v[1], 0) / vertices.length;

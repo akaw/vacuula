@@ -58,6 +58,7 @@ export const DRAWING = {
     CELL_OVERLAP_OFF: 0.8,
     MIN_LINE_WIDTH: 2,
     CLOSE_THRESHOLD: 0.02, // Normalized distance threshold for polygon closing
+    CLOSE_SNAP_PX: 12, // Mouse: clicking within this many screen pixels of the first point closes the polygon
     MIN_ZOOM: 1,
     MAX_ZOOM: 60,
     ZOOM_FACTOR: 1.1,

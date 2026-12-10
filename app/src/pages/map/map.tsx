@@ -19,7 +19,7 @@ import i18n from '../../i18n'
 import { useGetPromotedFloorplan } from '../../utils/floormaps'
 import type { NoGoLine, Point, UseState, Zone } from '../../components/map/types'
 import { drawZones, drawNoGoLines, drawBase, drawCrosshair, drawInProgressPolyline, onDockImageReady } from '../../components/map/drawingFunctions'
-import { calcRelevancy, upsertPreserveOrder } from '../../components/map/utils'
+import { calcRelevancy, hasCoarsePointer, upsertPreserveOrder } from '../../components/map/utils'
 import { normalizeHex, pickUnusedPreset, withAlpha } from '../../components/map/color'
 import ColorPicker from '../../components/colorPicker/ColorPicker'
 import { isDocked } from '../../components/topbar/robotInfo'
@@ -103,7 +103,7 @@ export default () => {
         }
 
         if (mode === 'boundary-edit') {
-            drawCrosshair(ctx, canvas)
+            if (hasCoarsePointer()) drawCrosshair(ctx, canvas)
             if (closedAsPolygon) {
                 drawZones(ctx, [{ vertices: currentLinePoints, name: '', color: editForm.color, type: 'polygon', id: '', enabled: true }], currentZoom, currentOffset, mapSize)
             } else {

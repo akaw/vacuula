@@ -98,6 +98,13 @@
     height: 100%;
 }
 
+.saveBlocker {
+    font-size: 1.2rem;
+    color: $text-muted;
+    text-align: center;
+    padding-bottom: 1rem;
+}
+
 .editBoundaryActionButtons {
     display: flex;
     justify-content: space-around;

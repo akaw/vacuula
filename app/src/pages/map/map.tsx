@@ -25,6 +25,7 @@ import ColorPicker from '../../components/colorPicker/ColorPicker'
 import { isDocked } from '../../components/topbar/robotInfo'
 import { fetchGen3MapBoundaries } from '../../loaders/gen3Boundaries'
 import { useIsDesktop } from '../../utils/useMediaQuery'
+import { setNavGuard } from '../../utils/navGuard'
 import { getGen3CleaningMode, getGen3NavigationMode, getGen4CleaningMode, getGen4NavigationMode } from '../../utils/modes'
 
 
@@ -38,6 +39,9 @@ export default () => {
         color: '',
         zoneType: BoundaryTypes.NOGO_LINE
     });
+
+    // The edit form + shape as they were when editing started, to detect unsaved changes
+    const [editBaseline, setEditBaseline] = useState('')
 
     const [mapEditform, setMapEditForm] = useState({
         name: '',
@@ -201,7 +205,7 @@ export default () => {
             return
         }
         const existingBoundary = boundaries.find(b => b.id === activeBoundaryId);
-        setEditForm({
+        const form = {
             name: existingBoundary?.name ?? '',
             // New boundary: first preset not used on this map. Existing one with a
             // malformed colour (old un-padded random hex): also fall back to a preset.
@@ -210,10 +214,28 @@ export default () => {
                 (existingBoundary?.function === 'cleaning' ?
                     BoundaryTypes.CLEANING_ZONE : BoundaryTypes.NOGO_ZONE
                 ) : BoundaryTypes.NOGO_LINE
-        });
-        setCurrentLinePoints(existingBoundary?.vertices || [])
-        setClosedAsPolygon(existingBoundary?.type === 'polygon')
+        }
+        const points = existingBoundary?.vertices || []
+        const closed = existingBoundary?.type === 'polygon'
+        setEditForm(form);
+        setCurrentLinePoints(points)
+        setClosedAsPolygon(closed)
+        setEditBaseline(editSnapshot(form, points, closed))
     }, [mode])
+
+    const isDirty = mode === 'boundary-edit' && editSnapshot(editForm, currentLinePoints, closedAsPolygon) !== editBaseline
+
+    // Unsaved boundary edits: ask before leaving through the navbar, or reloading/closing the tab
+    useEffect(() => {
+        if (!isDirty) return
+        setNavGuard(t('map.unsavedChanges'))
+        const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault()
+        window.addEventListener('beforeunload', onBeforeUnload)
+        return () => {
+            setNavGuard(null)
+            window.removeEventListener('beforeunload', onBeforeUnload)
+        }
+    }, [isDirty, t])
 
     const saveEditBoundary = () => {
         setMode(returnFromEditMode);
@@ -239,6 +261,8 @@ export default () => {
     };
 
     const deleteBoundary = (id: string) => {
+        const name = boundaries.find(b => b.id === id)?.name ?? ''
+        if (!window.confirm(t('map.confirmDeleteBoundary', { name }))) return
         setBoundaries(prev => prev.filter(boundary => boundary.id !== id));
         setMode('boundaries')
     };
@@ -386,7 +410,7 @@ export default () => {
                         {robot.type === RobotType.NeatoGen3 && (
                             <Input type="switch" label={t('common.enabled')} value={mapEditform.enabled} onChange={(enabled) => updateForm(setMapEditForm, { enabled })} />
                         )}
-                        <Button text={t('common.save')} style='success' onClick={() => {
+                        <Button text={t('common.save')} style='primary' onClick={() => {
                             updatePersistentMap(mapEditform);
                         }} />
                         {robot.type === RobotType.NeatoGen4 &&
@@ -403,7 +427,11 @@ export default () => {
 
                         {robot.type === RobotType.NeatoGen3 && (
                             <div style={{ padding: '1rem 0' }}>
-                                <Button text={t('common.delete')} style='fail' onClick={() => Http.deleteFloorplan(robot.serial, persistentMap).then(updatePersistentMaps).then(() => setMode('maps'))} />
+                                <Button text={t('common.delete')} style='fail' onClick={() => {
+                                    const name = persistentMaps?.find(p => p.id === persistentMap)?.name ?? ''
+                                    if (!window.confirm(t('map.confirmDeleteMap', { name }))) return
+                                    Http.deleteFloorplan(robot.serial, persistentMap).then(updatePersistentMaps).then(() => setMode('maps'))
+                                }} />
                             </div>
                         )}
                     </div>
@@ -422,8 +450,10 @@ export default () => {
                         setColor={(color) => updateForm(setEditForm, { color })}
                         setZoneType={(zoneType) => updateForm(setEditForm, { zoneType })}
                         cancel={() => {
+                            if (isDirty && !window.confirm(t('map.unsavedChanges'))) return
                             setMode(returnFromEditMode)
                         }}
+                        setClosedAsPolygon={setClosedAsPolygon}
                         supportsZoneType={robot.type === RobotType.NeatoGen4}
                         isDesktop={isDesktop}
                     />
@@ -540,6 +570,10 @@ const BoundaryDetails = (props: BoundaryDetailsProps) => {
 }
 
 
+// Form + shape as one string, to compare against the state when editing started
+const editSnapshot = (form: { name: string, color: string, zoneType: BoundaryTypes }, points: Point[], closed: boolean) =>
+    JSON.stringify([form.name, form.color, form.zoneType, points, closed])
+
 enum BoundaryTypes {
     NOGO_LINE = 'nogo-line',
     NOGO_ZONE = 'nogo-zone',
@@ -558,12 +592,17 @@ interface EditBoundaryDetailsProps {
     save: () => void
     cancel: () => void
     setDrawerOpen: (open: boolean) => void;
+    setClosedAsPolygon: (closed: boolean) => void
     supportsZoneType: boolean
     isDesktop: boolean
 }
 
 const EditBoundaryDetails = (props: EditBoundaryDetailsProps) => {
     const { t } = useTranslation()
+    // Why Save is disabled, shown next to it (a line needs 2 points; closing already needs 3)
+    const saveBlocker = props.currentLinePoints.length < 2 ? t('map.saveNeedsPoints')
+        : !props.name.trim() ? t('map.saveNeedsName')
+        : undefined
     return (
         <div className={styles.editBoundaryDetails}>
 
@@ -575,26 +614,31 @@ const EditBoundaryDetails = (props: EditBoundaryDetailsProps) => {
                     onChange={(value) => props.setName(value)} />
 
                 {props.currentLinePoints.length > 1 ? (
+                    // Line or zone is a choice here, not only a result of closing the shape
+                    // on the map: picking a zone type closes it, "no-go line" opens it again.
                     <Input
                         type="select"
-                        label={props.supportsZoneType && props.closedAsPolygon ? t('map.zoneType') : t('common.type')}
+                        label={t('common.type')}
                         options={[
-                            {
-                                value: props.closedAsPolygon ? BoundaryTypes.CLEANING_ZONE : BoundaryTypes.NOGO_LINE,
-                                label: props.closedAsPolygon ? (props.supportsZoneType ? t('map.cleaning') : t('map.zone')) : t('map.noGoLine')
-                            },
-                            ...((props.supportsZoneType && props.closedAsPolygon) ? [{ value: BoundaryTypes.NOGO_ZONE, label: t('map.noGo') }] : [])
+                            { value: BoundaryTypes.NOGO_LINE, label: t('map.noGoLine') },
+                            ...(props.supportsZoneType
+                                ? [{ value: BoundaryTypes.CLEANING_ZONE, label: t('map.cleaningZone') }, { value: BoundaryTypes.NOGO_ZONE, label: t('map.noGoZone') }]
+                                : [{ value: BoundaryTypes.CLEANING_ZONE, label: t('map.zone') }])
                         ]}
-                        value={props.closedAsPolygon ? (props.supportsZoneType ? props.zoneType : BoundaryTypes.CLEANING_ZONE) : BoundaryTypes.NOGO_LINE}
-                        onChange={(zoneType) => {
-                            if (!props.supportsZoneType) return;
-                            props.setZoneType(zoneType)
+                        value={!props.closedAsPolygon ? BoundaryTypes.NOGO_LINE
+                            // saveEditBoundary stores every Gen4 zone that isn't explicitly a cleaning zone as no-go
+                            : !props.supportsZoneType || props.zoneType === BoundaryTypes.CLEANING_ZONE ? BoundaryTypes.CLEANING_ZONE : BoundaryTypes.NOGO_ZONE}
+                        onChange={(type) => {
+                            if (type === BoundaryTypes.NOGO_LINE) {
+                                props.setClosedAsPolygon(false)
+                                return
+                            }
+                            if (props.currentLinePoints.length < 3) return
+                            props.setClosedAsPolygon(true)
+                            if (props.supportsZoneType) props.setZoneType(type)
                         }}
-                        extraInfo={
-                            props.closedAsPolygon ?
-                                t('map.polygonHint') :
-                                t('map.lineHint')
-                        }
+                        extraInfo={props.closedAsPolygon ? undefined
+                            : props.currentLinePoints.length < 3 ? t('map.typeHintNeedPoints') : t('map.typeHintLine')}
                     />
                 ) : (
                     // Desktop: the map stays visible next to the panel, so there is no
@@ -613,9 +657,12 @@ const EditBoundaryDetails = (props: EditBoundaryDetailsProps) => {
             </div>
 
 
-            <div className={styles.editBoundaryActionButtons}>
-                <Button text={t('common.cancel')} style='fail' onClick={() => props.cancel()} />
-                <Button text={t('common.save')} style='success' onClick={() => props.save()} />
+            <div>
+                {saveBlocker && <div className={styles.saveBlocker}>{saveBlocker}</div>}
+                <div className={styles.editBoundaryActionButtons}>
+                    <Button text={t('common.cancel')} style='secondary' onClick={() => props.cancel()} />
+                    <Button text={t('common.save')} style='primary' disabled={!!saveBlocker} onClick={() => props.save()} />
+                </div>
             </div>
         </div>
     )

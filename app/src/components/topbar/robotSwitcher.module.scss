@@ -4,6 +4,11 @@
     position: relative;
     width: 90%;
     height: 80%;
+
+    // Desktop: don't stretch the pill across the whole window
+    @media (min-width: $desktop) {
+        max-width: 64rem;
+    }
 }
 
 .trigger {

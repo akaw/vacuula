@@ -1,5 +1,6 @@
 import styles from './navbar.module.scss'
 import { NavLink } from 'react-router';
+import { confirmLeave } from '../../utils/navGuard';
 import { IoMapOutline, IoHomeOutline, IoCogOutline, IoBarChartOutline, IoCalendarOutline } from "react-icons/io5";
 
 export default () => {
@@ -28,7 +29,7 @@ export default () => {
 
 
 const Link = ({ to, className, children }: { to: string; className?: string; children: React.ReactNode }) => (
-    <NavLink to={to} className={({ isActive }) => `${styles.link} ${isActive ? styles.active : ''} ${className ?? ''}`}>
+    <NavLink to={to} onClick={(e) => { if (!confirmLeave()) e.preventDefault() }} className={({ isActive }) => `${styles.link} ${isActive ? styles.active : ''} ${className ?? ''}`}>
         {children}
         <span className={styles.dot} />
     </NavLink>

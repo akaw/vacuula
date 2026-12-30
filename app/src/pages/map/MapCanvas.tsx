@@ -99,6 +99,8 @@ export default function MapCanvas({
     // Mouse position in canvas pixels while drawing; undefined when the cursor is off the map
     const [cursor, setCursor] = useState<Pos>()
     const lastTouchRef = useRef(0)
+    // The current gesture used two fingers, so lifting them is not a tap
+    const multiTouchRef = useRef(false)
 
     // Vertex being dragged with the mouse. `moved` tells a drag from a click on the handle;
     // `recorded` is set once the drag has its undo snapshot (a midpoint insert already has one).
@@ -353,6 +355,7 @@ export default function MapCanvas({
 
     const onTouchStart = (e: React.TouchEvent) => {
         lastTouchRef.current = Date.now()
+        multiTouchRef.current = e.touches.length > 1
         setCursor(undefined)
         canvasHandlers.onTouchStart(e)
     }
@@ -371,9 +374,11 @@ export default function MapCanvas({
     const onTouchEnd = (e: React.TouchEvent) => {
         lastTouchRef.current = Date.now()
         canvasHandlers.onTouchEnd(e)
-        if (hasMoved) return
-        if (isDrawing) addPointAtCrosshair()
-        else if (isSelectable && viewport && e.touches.length === 0 && e.changedTouches.length === 1) {
+        if (hasMoved || multiTouchRef.current) return
+        if (isDrawing) {
+            // A closed zone takes no more points (same as the "+" button and mouse clicks)
+            if (!closedAsPolygon) addPointAtCrosshair()
+        } else if (isSelectable && viewport && e.touches.length === 0 && e.changedTouches.length === 1) {
             onSelectBoundary(hitTestBoundary(boundaries, toCanvasPos(e.changedTouches[0]), viewport))
         }
     }

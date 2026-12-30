@@ -123,9 +123,11 @@
     grid-row: 2;
 }
 
+// Scales with the screen height so the controls below still fit on short phones
+// (375x667 overflowed by ~30px at a fixed 200px ring). Capped at 200px for taller screens.
 .statusRing {
-    width: 200px;
-    height: 200px;
+    width: min(200px, 22vh);
+    height: min(200px, 22vh);
     position: relative;
     display: flex;
     align-items: center;

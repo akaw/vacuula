@@ -32,8 +32,8 @@ export async function fetchGen3MapBoundaries(serial: string, mapId: string) {
     return boundaries
 }
 
-/** Zones of all enabled maps of the current robot; re-renders as they load. Empty for gen4. */
-export function useGen3Zones(): { map: Neato.Gen3.PersistentMap, zone: Zone }[] {
+/** Boundaries per enabled map of the current robot; re-renders as they load. Undefined for gen4. */
+export function useGen3Boundaries(): Record<string, Boundaries> | undefined {
     const { robot } = useRobot()
     const { data: persistentMaps } = usePersistentMaps()
     const { data: boundaries } = gen3BoundariesLoader.useValue(robot.serial)
@@ -42,6 +42,15 @@ export function useGen3Zones(): { map: Neato.Gen3.PersistentMap, zone: Zone }[] 
         if (robot.type !== RobotType.NeatoGen3 || !persistentMaps) return
         gen3BoundariesLoader.request(robot.serial)
     }, [robot.serial, robot.type, persistentMaps])
+
+    return boundaries
+}
+
+/** Zones of all enabled maps of the current robot. Empty for gen4. */
+export function useGen3Zones(): { map: Neato.Gen3.PersistentMap, zone: Zone }[] {
+    const { robot } = useRobot()
+    const { data: persistentMaps } = usePersistentMaps()
+    const boundaries = useGen3Boundaries()
 
     if (robot.type !== RobotType.NeatoGen3) return []
     return ((persistentMaps ?? []) as Neato.Gen3.PersistentMap[])

@@ -2,6 +2,7 @@ import { COLORS, DRAWING, readMapToken } from './constants'
 import type { Zone, NoGoLine, Point } from './types'
 import { normalizeHex, withAlpha } from './color'
 import dockUrl from '../../assets/dock.svg'
+import type { Neato } from '../../types'
 
 /* ---------------- SHAPE TYPES ---------------- */
 
@@ -404,6 +405,7 @@ export function drawPreviewSegment(
 
 // Mouse editing: a draggable handle on every vertex and a smaller one on every edge
 // midpoint (drag or click it to insert a vertex). The hovered handle is drawn larger.
+// Touch editing: vertex handles only, with a ring around the selected one.
 export function drawEditHandles(
     ctx: CanvasRenderingContext2D,
     pts: Point[],
@@ -412,6 +414,7 @@ export function drawEditHandles(
     zoom: number,
     offset: { x: number; y: number },
     mapSize: { height: number, width: number },
+    selected?: number,
 ) {
     const sx = mapSize.width * zoom
     const sy = mapSize.height * zoom
@@ -439,6 +442,14 @@ export function drawEditHandles(
         const isHovered = hovered?.kind === 'vertex' && hovered.index === i
         handle(p, DRAWING.VERTEX_HANDLE_RADIUS * (isHovered ? 1.4 : 1), true)
     })
+
+    const s = selected !== undefined ? pts[selected] : undefined
+    if (s) {
+        ctx.beginPath()
+        ctx.arc(offset.x + s[0] * sx, offset.y + s[1] * sy, DRAWING.VERTEX_HANDLE_RADIUS * 2.5, 0, Math.PI * 2)
+        ctx.lineWidth = 3
+        ctx.stroke()
+    }
     ctx.restore()
 }
 
@@ -634,4 +645,26 @@ export function drawBase(
     ctx.rotate(base.dir * Math.PI / 180)
     ctx.drawImage(img, DOCK_VIEWBOX.x * s, DOCK_VIEWBOX.y * s, DOCK_VIEWBOX.w * s, DOCK_VIEWBOX.h * s)
     ctx.restore()
+}
+
+// Dock of a stored map.
+// Gen4: base = [x_mm, y_mm, dir_deg] in the map frame. Gen3: already normalised, without heading.
+export function drawMapDock(
+    ctx: CanvasRenderingContext2D,
+    map: Neato.Gen3.PersistentMap | Neato.Gen4.Floorplan,
+    zoom: number,
+    offset: { x: number; y: number },
+    mapSize: { height: number, width: number },
+) {
+    const base: unknown = map.base // typed as an object for gen3, but the server sends [x, y]
+    if (!Array.isArray(base)) return
+    if (!('origin' in map)) {
+        drawBase(ctx, { x: base[0], y: base[1], dir: 0 }, zoom, offset, mapSize, 0)
+        return
+    }
+    const NO_BASE = 2147483647
+    if (base[0] === NO_BASE || base[1] === NO_BASE) return
+    const x = ((base[0] - map.origin[0]) / map.resolution) / map.imgsize[0]
+    const y = ((base[1] - map.origin[1]) / map.resolution) / map.imgsize[1]
+    drawBase(ctx, { x, y, dir: base[2] ?? 0 }, zoom, offset, mapSize, map.resolution)
 }

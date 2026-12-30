@@ -112,6 +112,58 @@
     @include pressable;
 }
 
+// ── Map ───────────────────────────────────────────────────────────────────────
+// Takes the height the controls leave over; the page scrolls once that gets too small
+.mapArea {
+    flex: 1 0 18rem;
+    position: relative;
+}
+
+.statusRow {
+    display: flex;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.exploreLink {
+    margin-top: 1.2rem;
+    padding: 1rem;
+    font-size: 1.2rem;
+    text-align: center;
+    color: $accent;
+}
+
+// One row that scrolls sideways, so many zones don't push the controls off a phone screen
+.chips {
+    display: flex;
+    flex-shrink: 0;
+    gap: 0.8rem;
+    justify-content: safe center;
+    padding: 1rem 1.6rem 0.6rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.chip {
+    flex-shrink: 0;
+    min-height: 4.4rem;
+    padding: 0 1.6rem;
+    border-radius: 2.2rem;
+    border: 1px solid $border;
+    background: $surface;
+    color: $text-primary;
+    font-size: 1.3rem;
+    font-weight: 600;
+    cursor: pointer;
+    @include pressable($hover-border: true);
+}
+
+.activeChip {
+    border-color: $accent;
+    background: $accent-soft;
+    color: $accent;
+}
+
 // ── Mascot + ring ─────────────────────────────────────────────────────────────
 .mascotZone {
     display: flex;
@@ -311,10 +363,13 @@
     // }
 }
 
-// Why Play is disabled for the selected mode
+// What Play will do, and why it can't right now
 .startHint {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
     max-width: 32rem;
-    padding-bottom: 1.6rem;
+    padding-bottom: 1.2rem;
     font-size: 1.2rem;
     text-align: center;
     color: $text-primary;

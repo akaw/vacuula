@@ -36,50 +36,121 @@
     }
 }
 
+// Drawing tools. Mobile: round buttons with a caption each, in a row just above the
+// collapsed bottom sheet's handle (6rem).
 .actionButtons {
     display: flex;
     position: absolute;
-    justify-content: center;
-    align-items: center;
-    gap: 2.5rem; // four buttons (undo, redo, add, close) must fit on a 360px screen
+    left: 0;
+    bottom: 7.6rem;
     width: 100%;
-    bottom: 10rem;
+    justify-content: center;
+    align-items: flex-end; // the bigger "+" rises above the row, captions stay aligned
+    gap: 0.4rem;
 
     &>button {
         appearance: none;
         border: none;
+        background: none;
+        padding: 0;
         color: $text-primary;
-        padding: 1.5rem;
         display: flex;
+        flex-direction: column;
         align-items: center;
-        justify-content: center;
-        border-radius: 50%;
-        box-shadow: $shadow-md;
-        @include pressable;
-
-        // Floating controls: keep the drop shadow under the hover ring.
-        &:hover:not(:disabled) {
-            box-shadow: $shadow-md, 0 0 12px $accent-ring;
-        }
+        gap: 0.4rem;
+        flex: 0 1 7rem; // five tools must fit on a 360px screen
+        min-width: 0;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
 
         &:disabled {
             opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        &:hover:not(:disabled) .icon {
+            box-shadow: $shadow-md, 0 0 12px $accent-ring;
+        }
+
+        &:active:not(:disabled) .icon {
+            transform: scale(0.92);
+            opacity: 0.7;
         }
     }
 
-    .add {
-        background: $accent;
-        padding: 3rem;
+    .icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 5.2rem;
+        height: 5.2rem;
+        border-radius: 50%;
+        background: $surface;
+        box-shadow: $shadow-md;
+        transition: transform 0.15s ease-out, opacity 0.15s ease-out, box-shadow 0.15s ease-out;
+    }
 
-        // Mouse-only devices place points by clicking on the map instead.
+    // Readable on top of any part of the map
+    .caption {
+        max-width: 100%;
+        padding: 0.1rem 0.5rem;
+        border-radius: 0.6rem;
+        background: $overlay-bg;
+        font-size: 1.1rem;
+        font-weight: 600;
+        line-height: 1.4;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .add .icon {
+        width: 6.8rem;
+        height: 6.8rem;
+        background: $accent;
+    }
+
+    // Takes the place of "+" while a point is selected, in every layout
+    .add.deletePoint .icon {
+        background: $err-icon-bg;
+    }
+
+    // Mouse-only devices place points by clicking on the map instead.
+    .add {
         @media not all and (any-pointer: coarse) {
             display: none;
         }
     }
 
-    .undo,
-    .closePolygon {
-        background: $surface;
+    // Phone in landscape: the map is too low for a row over it, so the tools form a
+    // column at the left edge with the captions beside them. (Below the desktop
+    // breakpoint only, so a short desktop window keeps the desktop toolbar.)
+    @media (orientation: landscape) and (max-height: 500px) and (max-width: 1023.98px) {
+        top: 0;
+        bottom: 6rem;
+        left: 1rem;
+        width: auto;
+        flex-direction: column;
+        justify-content: center;
+        align-items: flex-start;
+        gap: 0.6rem;
+
+        &>button {
+            flex: none;
+            flex-direction: row;
+            gap: 0.6rem;
+        }
+
+        .icon,
+        .add .icon {
+            width: 3.8rem;
+            height: 3.8rem;
+
+            svg {
+                width: 1.8rem;
+                height: 1.8rem;
+            }
+        }
     }
 
     // Desktop: a compact toolbar in the top-left corner instead of big floating
@@ -89,6 +160,7 @@
         left: 1.6rem;
         bottom: auto;
         width: auto;
+        align-items: center;
         gap: 0.6rem;
         padding: 0.6rem;
         background: $surface;
@@ -97,19 +169,36 @@
         box-shadow: $shadow-md;
 
         &>button {
-            padding: 1rem;
-            border-radius: 0.8rem;
-            box-shadow: none;
-            background: transparent;
+            flex: none;
 
-            &:hover:not(:disabled) {
+            &:hover:not(:disabled) .icon {
                 background: $surface-hover;
                 box-shadow: none;
             }
         }
 
-        .add {
-            padding: 1rem;
+        .icon,
+        .add .icon {
+            width: 4rem;
+            height: 4rem;
+            border-radius: 0.8rem;
+            box-shadow: none;
+            background: transparent;
+
+            svg {
+                width: 2rem;
+                height: 2rem;
+            }
+        }
+
+        .add .icon {
+            background: $accent;
+        }
+
+        // The side panel is always visible, so there's nothing to bring back
+        .caption,
+        .done {
+            display: none;
         }
     }
 }
@@ -133,8 +222,8 @@
         border: none;
         background: transparent;
         color: $text-primary;
-        width: 3.6rem;
-        height: 3.6rem;
+        width: 4.4rem; // touch target
+        height: 4.4rem;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -149,6 +238,20 @@
         &:active {
             background: $surface-2;
         }
+
+        @media (min-width: $desktop) {
+            width: 3.6rem;
+            height: 3.6rem;
+        }
+    }
+
+    // Touch zooms with a pinch; the buttons are for mouse and trackpad
+    &>button.zoomButton {
+        display: none;
+
+        @media (any-pointer: fine) {
+            display: flex;
+        }
     }
 }
 
@@ -157,6 +260,18 @@
     flex-direction: column;
     justify-content: space-between;
     height: 100%;
+}
+
+.editFooter {
+    position: sticky;
+    bottom: 0;
+    padding: 1.2rem 0 0.4rem;
+    background: $bg;
+
+    // Phone in landscape: the sheet is too low to give up room for a pinned footer
+    @media (orientation: landscape) and (max-height: 500px) {
+        position: static;
+    }
 }
 
 .saveBlocker {

@@ -118,6 +118,21 @@ export function hitTestHandle(pts: Point[], closed: boolean, pos: ScreenPos, vp:
     return undefined
 }
 
+// The vertex closest to this screen position, if any is within `radius`.
+export function hitTestVertex(pts: Point[], pos: ScreenPos, vp: Viewport, radius: number): number | undefined {
+    let nearest: number | undefined
+    let best = radius
+    pts.forEach((p, i) => {
+        const s = toScreen(p, vp)
+        const dist = Math.hypot(s.x - pos.x, s.y - pos.y)
+        if (dist <= best) {
+            best = dist
+            nearest = i
+        }
+    })
+    return nearest
+}
+
 // Which boundary is at this screen position: lines and zone outlines first (they are
 // thin and drawn on top), then zone interiors, topmost (last drawn) first.
 export function hitTestBoundary(boundaries: (NoGoLine | Zone)[], pos: ScreenPos, vp: Viewport): string | undefined {

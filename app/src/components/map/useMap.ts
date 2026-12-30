@@ -30,6 +30,9 @@ interface UseMapOptions {
     redrawKey?: unknown
     // CSS token used for the canvas background (default: --map-bg, the Runs panel)
     backgroundToken?: string
+    // Pixels at the bottom of the canvas covered by an overlay (mobile bottom sheet);
+    // fitting the map uses only the area above it
+    obscuredBottom?: number
 }
 
 export function useMap({
@@ -39,7 +42,8 @@ export function useMap({
     fitOnLoad = true,
     extraDraw,
     redrawKey,
-    backgroundToken
+    backgroundToken,
+    obscuredBottom = 0
 }: UseMapOptions) {
     const canvasRef = useRef<HTMLCanvasElement | undefined>(undefined)
     const cellsRef = useRef<number[] | null>(null)
@@ -48,6 +52,9 @@ export function useMap({
     const userInteractedRef = useRef(false)
     const extraDrawRef = useRef(extraDraw)
     extraDrawRef.current = extraDraw
+    // Read at fit time only: the sheet changing height should not move the map by itself
+    const obscuredBottomRef = useRef(obscuredBottom)
+    obscuredBottomRef.current = obscuredBottom
 
     const [mapSize, setMapSize] = useState<MapSize>()
 
@@ -132,7 +139,8 @@ export function useMap({
     const { data: cleaningData, refresh: updateCleaningData } = useCleaning(runId ?? '');
 
     useEffect(() => {
-        updatePersistantMapData();
+        // the loader keeps the error for whoever shows it
+        updatePersistantMapData().catch(err => console.error('Failed to fetch map', mapId, err));
     }, [mapId])
 
     useEffect(() => {
@@ -163,6 +171,9 @@ export function useMap({
         return () => cancelAnimationFrame(id)
     }, [zoom, offset, draw, redrawKey])
 
+    // Height left for fitting the map (never below a usable minimum)
+    const visibleHeight = (height: number) => Math.max(80, height - obscuredBottomRef.current)
+
     // Resize-to-container + fit-to-content
     useEffect(() => {
         const canvas = canvasRef.current
@@ -180,7 +191,7 @@ export function useMap({
 
             if (fitOnLoad && cellsRef.current && mapSize && !userInteractedRef.current) {
                 const fit = calcFitZoomAndOffset(
-                    cellsRef.current, mapSize, width, height,
+                    cellsRef.current, mapSize, width, visibleHeight(height),
                     DRAWING.MIN_ZOOM, DRAWING.MAX_ZOOM
                 )
                 if (fit) {
@@ -211,7 +222,7 @@ export function useMap({
         const parent = canvas?.parentElement
         if (!canvas || !parent || !cellsRef.current || !mapSize) return
         const { width, height } = parent.getBoundingClientRect()
-        const fit = calcFitZoomAndOffset(cellsRef.current, mapSize, width, height, DRAWING.MIN_ZOOM, DRAWING.MAX_ZOOM)
+        const fit = calcFitZoomAndOffset(cellsRef.current, mapSize, width, visibleHeight(height), DRAWING.MIN_ZOOM, DRAWING.MAX_ZOOM)
         if (fit) {
             setZoom(fit.zoom)
             setOffset(fit.offset)

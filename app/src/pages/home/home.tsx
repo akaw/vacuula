@@ -6,7 +6,8 @@ import { TbAdjustments, TbLeaf, TbHome } from 'react-icons/tb'
 import { FaBell, FaFan, FaStop } from 'react-icons/fa'
 import { HiMap } from "react-icons/hi2";
 import { CleaningCategory, CleaningMode, CleaningNavigationMode } from '../../types/neato/gen3/state'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router'
 import { isAxiosError } from 'axios'
 import Drawer from '../../components/drawer/drawer'
 import { FaGaugeHigh, FaHouse } from 'react-icons/fa6'
@@ -25,7 +26,8 @@ import { useUnits } from '../../units'
 import { Http } from '../../http'
 import type { NoGoLine, Zone } from '../../components/map/types'
 import { usePersistentMaps } from '../../loaders/resources'
-import { useGen3Zones } from '../../loaders/gen3Boundaries'
+import CleaningMap from '../../components/map/CleaningMap'
+import { useGen3Boundaries } from '../../loaders/gen3Boundaries'
 import { isDocked, isGen4D10 } from '../../components/topbar/robotInfo'
 import { getCleaningCategory, saveCleaningCategory, getGen3CleaningMode, getGen3NavigationMode, getGen4CleaningMode, getGen4NavigationMode } from '../../utils/modes'
 
@@ -38,13 +40,12 @@ interface AlertCardProps {
     message?: string // shown as is, unlike `sub` which is a robot error code
     action?: string
     onClick?: () => void
-    visible?: boolean
     robotType: RobotType
 }
-function AlertCard({ type = 'error', icon, title, sub, message, action, onClick, visible = true, robotType }: AlertCardProps) {
+function AlertCard({ type = 'error', icon, title, sub, message, action, onClick, robotType }: AlertCardProps) {
     const { t } = useTranslation()
     return (
-        <div className={`${styles.alertCard} ${styles[type]}`} style={{ visibility: visible ? 'visible' : 'hidden' }}>
+        <div className={`${styles.alertCard} ${styles[type]}`}>
             <div className={styles.alertIconWrap}>
                 {icon}
             </div>
@@ -66,7 +67,6 @@ function Gen4AlertCards({ errors }: { errors: Neato.Gen4.Error[] }) {
             {errors.map((error, i) =>
                 <AlertCard
                     key={i}
-                    visible={true}
                     type={error.severity}
                     icon={<MdError size={17} />}
                     // TODO: how to type this in a nice way ?
@@ -90,6 +90,18 @@ function CtrlBtn({ icon, label, selection, disabled, onClick }: { icon: React.Re
         </button>
     )
 }
+
+function Chip({ label, active, onClick }: { label: string, active: boolean, onClick: () => void }) {
+    return (
+        <button type="button" className={`${styles.chip} ${active ? styles.activeChip : ''}`} aria-pressed={active} onClick={onClick}>
+            {label}
+        </button>
+    )
+}
+
+// Stable references, so the map isn't redrawn on every render
+const NO_BOUNDARIES: (NoGoLine | Zone)[] = []
+const NO_SELECTION: string[] = []
 
 // How long the "locate" bell icon keeps animating. The Neato Gen4 firmware
 // queues the find-me sound 5 times back-to-back (2.46 s file + <=0.1 s polling
@@ -126,11 +138,13 @@ export default function Home() {
     const [bellAnimating, setBellAnimating] = useState(false)
 
     const { data: persistentMaps, error: persistentMapsError } = usePersistentMaps()
-    const promotedFloorplan = (persistentMaps ?? []).find((m): m is Neato.Gen4.Floorplan => 'promoted' in m && m.promoted)
-    const hasActiveMap = robot.type === RobotType.NeatoGen4
-        ? !!promotedFloorplan
-        : (persistentMaps ?? []).some(m => 'enabled' in m && m.enabled)
+    // The maps the robot cleans by: gen3 all enabled ones, gen4 only the promoted one
+    const activeMaps = (persistentMaps ?? []).filter(m => 'promoted' in m ? m.promoted : m.enabled)
+    const hasActiveMap = activeMaps.length > 0
+    const [chosenMapId, setChosenMapId] = useState<string>()
+    const activeMap = activeMaps.find(m => m.id === chosenMapId) ?? activeMaps[0]
 
+    // TODO: gen2 (BotVac Connected) once supported: check which of map, house and spot it offers.
     // Without a choice by the user: clean by map, or the whole house for robots without a map.
     // Once chosen, the mode never changes on its own: house ignores the no-go lines, so
     // falling back to it must be the user's decision.
@@ -152,28 +166,52 @@ export default function Home() {
 
     const [startError, setStartError] = useState<{ detail?: string }>()
 
-    const [boundaries, setBoundaries] = useState<(NoGoLine | Zone)[]>([])
+    const [gen4__boundaries, gen4__setBoundaries] = useState<(NoGoLine | Zone)[]>(NO_BOUNDARIES)
     useEffect(() => {
-        if (!promotedFloorplan) return
-        Http.getBoundaries(robot.serial, promotedFloorplan.id).then(res => setBoundaries(res.data))
-    }, [promotedFloorplan])
+        if (robot.type !== RobotType.NeatoGen4 || !activeMap) return
+        Http.getBoundaries(robot.serial, activeMap.id).then(res => gen4__setBoundaries(res.data))
+    }, [robot.serial, robot.type, activeMap])
 
+    const gen3__boundaries = useGen3Boundaries()
+    const boundaries = robot.type === RobotType.NeatoGen4
+        ? gen4__boundaries
+        : gen3__boundaries?.[activeMap?.id] ?? NO_BOUNDARIES
+    const zones = useMemo(() => boundaries.filter((b): b is Zone =>
+        b.type === 'polygon' && !('function' in b && b.function === 'nogo')), [boundaries])
+
+    // Ids of zones on the active map; none = clean the whole map
     const [selectedZones, setSelectedZones] = useState<string[]>([])
+    const toggleZone = (id: string) => {
+        // Picking a zone is a choice for map cleaning, also when coming from house or spot mode
+        const current = gen3__cleaningCategory === CleaningCategory.MAP ? selectedZones : []
+        gen3__setCleaningCategory(CleaningCategory.MAP)
+        if (current.includes(id)) setSelectedZones(current.filter(z => z !== id))
+        // TODO: gen3 multi-zone. `startCleaningZones` (boundaryIds) is unverified, check it on
+        // D3-D7. Until then a tap replaces the selection on gen3.
+        else setSelectedZones(robot.type === RobotType.NeatoGen4 ? [...current, id] : [id])
+    }
+    const selectWholeMap = () => {
+        gen3__setCleaningCategory(CleaningCategory.MAP)
+        setSelectedZones([])
+    }
     const [nogoEnabled, setNogoEnabled] = useState<boolean>(true)
 
-    const zoneOptions = useGen3Zones()
-        .map(({ map, zone }) => ({ value: `${map.id}||:||${zone.id}`, label: `${map.name} - ${zone.name}` }))
+    // Says in words what Play will do
+    const zoneNames = zones.filter(z => selectedZones.includes(z.id)).map(z => z.name || 'Zone').join(', ')
+    const startLabel = gen3__cleaningCategory === CleaningCategory.HOUSE ? t('home.startHouse')
+        : gen3__cleaningCategory === CleaningCategory.SPOT ? t('home.startSpot')
+        : selectedZones.length > 0 ? t('home.startZones', { zones: zoneNames }) : t('home.startWholeMap')
 
     const sendStartCommand = () => {
         if (robot.type === RobotType.NeatoGen3) {
             if (gen3__cleaningCategory === CleaningCategory.SPOT) {
                 return GEN3_COMMANDS.startCleaningSpot(robot.serial, spotHeight, spotWidth, gen3__cleaningMode, gen3__navigationMode)
             }
-            // TODO: gen3 has no mutlizone yet
             if (gen3__cleaningCategory === CleaningCategory.MAP && selectedZones.length === 1) {
-                const [mapId, zoneId] = selectedZones[0].split('||:||')
-                return GEN3_COMMANDS.startCleaningZone(robot.serial, mapId, zoneId, gen3__cleaningMode, gen3__navigationMode)
+                return GEN3_COMMANDS.startCleaningZone(robot.serial, activeMap.id, selectedZones[0], gen3__cleaningMode, gen3__navigationMode)
             }
+            // TODO: with several enabled maps the command doesn't say which one is meant. Verify
+            // whether gen3 accepts a `mapId` without a zone and send activeMap.id then.
             return GEN3_COMMANDS.startCleaning(robot.serial, gen3__cleaningCategory, gen3__cleaningMode, gen3__navigationMode)
         }
 
@@ -182,8 +220,9 @@ export default function Home() {
             return GEN4_COMMANDS.startCleaning(robot.serial, gen4__cleaningMode, gen4__navigationMode)
         }
         // canStart guarantees a floorplan here; without one the command would clean without the map
-        if (!promotedFloorplan) return
-        return GEN4_COMMANDS.startCleaning(robot.serial, gen4__cleaningMode, gen4__navigationMode, promotedFloorplan.id, nogoEnabled, selectedZones)
+        if (!activeMap) return
+        // TODO: verify zone selection from the home map on real gen4 robots (D8/D9/D10/D800)
+        return GEN4_COMMANDS.startCleaning(robot.serial, gen4__cleaningMode, gen4__navigationMode, activeMap.id, nogoEnabled, selectedZones)
     }
 
     const startCleaning = async () => {
@@ -219,16 +258,14 @@ export default function Home() {
 
                 {robot.type === RobotType.NeatoGen3 && (
                     <>
-                        <AlertCard
-                            visible={!!robot.error}
+                        {robot.error && <AlertCard
                             type="error"
                             icon={<MdError size={17} />}
                             title="error"
                             sub={robot.error}
                             robotType={RobotType.NeatoGen3}
-                        />
-                        <AlertCard
-                            visible={!!robot.alert}
+                        />}
+                        {robot.alert && <AlertCard
                             type="warning"
                             icon={<MdWarning size={17} />}
                             title="alert"
@@ -241,17 +278,33 @@ export default function Home() {
                                     if (data.data.result === 'ok') getGen3State(robot.serial, robot.name)
                                 })
                             }}
-                        />
+                        />}
                     </>
                 )}
             </div>
 
-            {/* ── Mascot + ring ── */}
-            <div className={styles.mascotZone}>
-                <div className={styles.statusRing}>
-                    {/* <RingProgress pct={75} /> */}
-                    <img src={mascot.src} alt={t('home.logoAlt')} className={styles.robotImage} />
+            {/* ── Map, or the mascot while there is none ── */}
+            {activeMap ? (
+                <div className={styles.mapArea}>
+                    <CleaningMap
+                        key={activeMap.id}
+                        map={activeMap}
+                        boundaries={boundaries}
+                        zones={zones}
+                        selectedZoneIds={gen3__cleaningCategory === CleaningCategory.MAP ? selectedZones : NO_SELECTION}
+                        onZoneTap={toggleZone}
+                    />
                 </div>
+            ) : (
+                <div className={styles.mascotZone}>
+                    <div className={styles.statusRing}>
+                        {/* <RingProgress pct={75} /> */}
+                        <img src={mascot.src} alt={t('home.logoAlt')} className={styles.robotImage} />
+                    </div>
+                    {persistentMaps && <Link to="/map" className={styles.exploreLink}>{t('home.exploreHint')}</Link>}
+                </div>
+            )}
+            <div className={styles.statusRow}>
                 <div className={styles.statusBadge}>
                     {/* <span className={styles.pulseDot} /> */}
                     <span className={styles.statusLabel}>
@@ -264,6 +317,28 @@ export default function Home() {
                     {/* <span className={styles.statusLabel}>Offline</span> */}
                 </div>
             </div>
+
+            {/* ── What to clean ── */}
+            {activeMaps.length > 1 && (
+                <div className={styles.chips} role="group" aria-label={t('map.maps')}>
+                    {activeMaps.map(m => (
+                        <Chip key={m.id} label={m.name} active={m.id === activeMap.id} onClick={() => {
+                            setChosenMapId(m.id)
+                            setSelectedZones([])
+                        }} />
+                    ))}
+                </div>
+            )}
+            {activeMap && (
+                <div className={styles.chips} role="group" aria-label={t('schedule.selectZones')}>
+                    <Chip label={t('home.wholeMap')} onClick={selectWholeMap}
+                        active={gen3__cleaningCategory === CleaningCategory.MAP && selectedZones.length === 0} />
+                    {zones.map(z => (
+                        <Chip key={z.id} label={z.name || 'Zone'} onClick={() => toggleZone(z.id)}
+                            active={gen3__cleaningCategory === CleaningCategory.MAP && selectedZones.includes(z.id)} />
+                    ))}
+                </div>
+            )}
 
             {/* ── Stats ── */}
             {/* <div className={styles.statsRow}>
@@ -394,8 +469,12 @@ export default function Home() {
                         }} />
                 </div>
 
-                {robot.availableCommands.start && startBlockedHint && (
-                    <div className={styles.startHint} role="status">{startBlockedHint}</div>
+                {robot.availableCommands.start && (
+                    <div className={styles.startHint} role="status">
+                        <strong>{startLabel}</strong>
+                        {startBlockedHint && <span>{startBlockedHint}</span>}
+                        {hasActiveMap && gen3__cleaningCategory === CleaningCategory.HOUSE && <span>{t('home.houseIgnoresNogo')}</span>}
+                    </div>
                 )}
             </div>
 
@@ -422,44 +501,14 @@ export default function Home() {
                     />
 
 
-                    {/* Map Settings */}
-                    {gen3__cleaningCategory === CleaningCategory.MAP && isDocked(robot) && (
-                        <>
-                            {promotedFloorplan && boundaries.length > 0 && (
-                                <>
-                                    <Input
-                                        type="switch"
-                                        label={t('schedule.useNogoLayer')}
-                                        value={nogoEnabled}
-                                        onChange={setNogoEnabled}
-                                    />
-                                    {boundaries.filter(b => b.type === 'polygon' && b.function === 'cleaning').length > 0 && (
-                                        <>
-                                            <Input
-                                                type="multi-select"
-                                                label={t('schedule.selectZones')}
-                                                extraInfo={t('schedule.selectZonesHelp')}
-                                                options={boundaries.filter(b => b.type === 'polygon' && b.function === 'cleaning').map(b => ({ value: b.id, label: b.name }))}
-                                                value={selectedZones}
-                                                onChange={setSelectedZones}
-                                            />
-                                        </>
-                                    )}
-                                </>
-                            )}
-
-                            {robot.type === RobotType.NeatoGen3 && zoneOptions.length > 0 && (
-                                <Input
-                                    type="select"
-                                    label={t('schedule.selectZones')}
-                                    extraInfo={t('schedule.selectZonesHelp')}
-                                    options={zoneOptions}
-                                    allowDeselect={true}
-                                    value={selectedZones[0]}
-                                    onChange={(value) => value ? setSelectedZones([value]) : setSelectedZones([])}
-                                />
-                            )}
-                        </>
+                    {/* Map Settings (zones are picked on the map / in the chips) */}
+                    {gen3__cleaningCategory === CleaningCategory.MAP && robot.type === RobotType.NeatoGen4 && boundaries.length > 0 && (
+                        <Input
+                            type="switch"
+                            label={t('schedule.useNogoLayer')}
+                            value={nogoEnabled}
+                            onChange={setNogoEnabled}
+                        />
                     )}
 
 

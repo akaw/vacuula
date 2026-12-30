@@ -19,13 +19,13 @@ import type { TFunction } from 'i18next'
 import i18n from '../../i18n'
 import { useGetPromotedFloorplan } from '../../utils/floormaps'
 import type { NoGoLine, Point, UseState, Zone } from '../../components/map/types'
-import { drawZones, drawNoGoLines, drawBase, drawCrosshair, drawInProgressPolyline, drawBoundaryHighlight, drawBoundaryLabels, onDockImageReady } from '../../components/map/drawingFunctions'
+import { drawZones, drawNoGoLines, drawMapDock, drawCrosshair, drawInProgressPolyline, drawBoundaryHighlight, drawBoundaryLabels, onDockImageReady } from '../../components/map/drawingFunctions'
 import { calcRelevancy, hasCoarsePointer, upsertPreserveOrder } from '../../components/map/utils'
 import { normalizeHex, pickUnusedPreset, withAlpha } from '../../components/map/color'
 import ColorPicker from '../../components/colorPicker/ColorPicker'
 import { isDocked } from '../../components/topbar/robotInfo'
 import { fetchGen3MapBoundaries } from '../../loaders/gen3Boundaries'
-import { useIsDesktop } from '../../utils/useMediaQuery'
+import { useIsDesktop, useMediaQuery } from '../../utils/useMediaQuery'
 import { setNavGuard } from '../../utils/navGuard'
 import { getGen3CleaningMode, getGen3NavigationMode, getGen4CleaningMode, getGen4NavigationMode } from '../../utils/modes'
 
@@ -66,6 +66,8 @@ export default () => {
     const { robot } = useRobot()
     // Desktop: the drawer is a fixed side panel, so it is never "closed to draw"
     const isDesktop = useIsDesktop()
+    // Phone in landscape: the map needs more of the little height there is
+    const isShortScreen = useMediaQuery('(orientation: landscape) and (max-height: 500px)')
     const skipNextPostRef = useRef(false)
 
     const { data: persistentMaps, refresh: updatePersistentMaps } = usePersistentMaps()
@@ -107,22 +109,8 @@ export default () => {
 
         drawBoundaryLabels(ctx, showBoundaries, currentZoom, currentOffset, mapSize)
 
-        // TODO: rework this base drawing, very hacky for quick release...
         const map = persistentMaps?.find(p => p.id === persistentMap)
-        const baseData = map?.base
-        const NO_BASE = 2147483647
-        // Gen4: base = [x_mm, y_mm, dir_deg] in the map frame. Gen3 stores an
-        // object without heading; it is drawn unrotated when present.
-        if (map && 'origin' in map && Array.isArray(baseData) && baseData[0] !== NO_BASE && baseData[1] !== NO_BASE) {
-            const [originX, originY] = map.origin
-            const resolution = map.resolution
-            const [imgW, imgH] = map.imgsize
-            const normX = ((baseData[0] - originX) / resolution) / imgW
-            const normY = ((baseData[1] - originY) / resolution) / imgH
-            drawBase(ctx, { x: normX, y: normY, dir: baseData[2] ?? 0 }, currentZoom, currentOffset, mapSize, resolution)
-        } else if (Array.isArray(baseData) && robot.type === RobotType.NeatoGen3) {
-            drawBase(ctx, { x: baseData[0], y: baseData[1], dir: baseData[2] ?? 0 }, currentZoom, currentOffset, mapSize, 0)
-        }
+        if (map) drawMapDock(ctx, map, currentZoom, currentOffset, mapSize)
 
         if (mode === 'boundary-edit') {
             if (hasCoarsePointer()) drawCrosshair(ctx, canvas)
@@ -325,7 +313,7 @@ export default () => {
         }
     }
 
-    const drawerPercent = mode === 'boundary-edit' ? 60 : mode === 'boundary-info' ? 45 : 70
+    const drawerPercent = isShortScreen ? 55 : mode === 'boundary-edit' ? 60 : mode === 'boundary-info' ? 45 : 70
 
     // Esc while editing: same as Cancel (asks first when there are unsaved changes)
     const cancelEdit = () => {
@@ -378,6 +366,7 @@ export default () => {
                         drawColor={editForm.color}
                         focus={focusRequest}
                         obscuredBottom={!isDesktop && drawerOpen ? window.innerHeight * drawerPercent / 100 : 0}
+                        showTools={isDesktop || !drawerOpen}
                         handleRef={mapCanvasRef}
                     />
                 ) : (
@@ -686,7 +675,7 @@ const EditBoundaryDetails = (props: EditBoundaryDetailsProps) => {
                             props.setClosedAsPolygon(true)
                             if (props.supportsZoneType) props.setZoneType(type)
                         }}
-                        extraInfo={props.closedAsPolygon ? undefined
+                        extraInfo={props.closedAsPolygon ? (props.isDesktop ? undefined : t('map.touchEditHint'))
                             : props.currentLinePoints.length < 3 ? t('map.typeHintNeedPoints') : t('map.typeHintLine')}
                     />
                 ) : (
@@ -706,7 +695,8 @@ const EditBoundaryDetails = (props: EditBoundaryDetailsProps) => {
             </div>
 
 
-            <div>
+            {/* Stays at the bottom of the sheet while the form scrolls, so Save is always in reach */}
+            <div className={styles.editFooter}>
                 {saveBlocker && <div className={styles.saveBlocker}>{saveBlocker}</div>}
                 <div className={styles.editBoundaryActionButtons}>
                     <Button text={t('common.cancel')} style='secondary' onClick={() => props.cancel()} />

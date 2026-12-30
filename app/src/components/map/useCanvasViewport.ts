@@ -131,7 +131,8 @@ export const useCanvasViewport = ({
 
     const handleTouchMove = (e: React.TouchEvent) => {
         const t = e.touches
-        setHasMoved(true)
+        // One finger: only past the threshold below, so a slightly shaky tap stays a tap
+        if (t.length > 1) setHasMoved(true)
 
         if (t.length === 1 && isDragging) {
             const dx = t[0].clientX - dragStart.x
@@ -141,6 +142,7 @@ export const useCanvasViewport = ({
                 Math.abs(dx) >= DRAWING.MIN_MOVEMENT ||
                 Math.abs(dy) >= DRAWING.MIN_MOVEMENT
             ) {
+                setHasMoved(true)
                 pan(dx, dy)
 
                 setDragStart({

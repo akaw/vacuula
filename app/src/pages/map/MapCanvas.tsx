@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styles from './map.module.scss'
-import { FaPlus, FaRedo, FaUndo } from 'react-icons/fa'
+import { FaCheck, FaPlus, FaRedo, FaTrash, FaUndo } from 'react-icons/fa'
 import { PiBoundingBox } from 'react-icons/pi'
 import { FiMaximize, FiZoomIn, FiZoomOut } from 'react-icons/fi'
 import { DRAWING } from '../../components/map/constants'
 import type { NoGoLine, Point, UseState, Zone } from '../../components/map/types'
-import { edgeMidpoints, visibleMidpoints, toScreen, getCrosshairWorldCoords, getWorldCoords, hasFinePointer, hitTestBoundary, hitTestHandle } from '../../components/map/utils'
+import { edgeMidpoints, visibleMidpoints, toScreen, getCrosshairWorldCoords, getWorldCoords, hasCoarsePointer, hasFinePointer, hitTestBoundary, hitTestHandle, hitTestVertex } from '../../components/map/utils'
 import { useMap, type ExtraDrawFn } from '../../components/map/useMap'
 import { drawEditHandles, drawPreviewSegment } from '../../components/map/drawingFunctions'
 
@@ -55,6 +55,8 @@ interface MapCanvasProps {
     focus?: { point: Point; key: number }
     // Pixels at the bottom of the canvas covered by the bottom sheet (mobile)
     obscuredBottom: number
+    // The drawing tools are hidden while the bottom sheet covers the map (mobile)
+    showTools: boolean
     handleRef?: React.Ref<MapCanvasHandle>
 }
 
@@ -65,7 +67,8 @@ type Pos = { x: number; y: number }
 // (they all need canvasRef/zoom/offset to translate screen taps into map coords).
 //
 // Two ways to draw a boundary:
-// - touch: pan the map under the centre crosshair, tap (or press "+") to add a point
+// - touch: pan the map under the centre crosshair, tap (or press "+") to add a point;
+//   tap a vertex to select it, then drag it to move it or delete it with the toolbar button
 // - mouse: click on the map to add a point at the cursor, click the first point to
 //   close a zone; drag a vertex to move it, drag/click an edge midpoint to insert one,
 //   right-click a vertex to delete it; Backspace / Ctrl+Z undo, Ctrl+Shift+Z / Ctrl+Y redo,
@@ -90,6 +93,7 @@ export default function MapCanvas({
     drawColor,
     focus,
     obscuredBottom,
+    showTools,
     handleRef
 }: MapCanvasProps) {
     const { t } = useTranslation()
@@ -106,6 +110,12 @@ export default function MapCanvas({
     // `recorded` is set once the drag has its undo snapshot (a midpoint insert already has one).
     const vertexDragRef = useRef<{ index: number; start: Pos; moved: boolean; recorded: boolean } | null>(null)
     const [draggedVertex, setDraggedVertex] = useState<number>()
+
+    // Touch: a vertex is selected with a tap first, and only the selected one can be dragged.
+    // Otherwise panning would grab the point just added, which sits right under the crosshair.
+    const [selectedVertex, setSelectedVertex] = useState<number>()
+    // `grab` is the distance from the finger to the vertex, kept so it doesn't jump under the finger
+    const touchDragRef = useRef<{ index: number; start: Pos; grab: Pos; moved: boolean } | null>(null)
 
     const isDrawing = mode === 'boundary-edit'
     const isSelectable = SELECTABLE_MODES.includes(mode)
@@ -130,20 +140,23 @@ export default function MapCanvas({
             : undefined
         const onFirstToClose = hovered?.kind === 'vertex' && hovered.index === 0 && canClose
 
-        if (showHandles) {
-            drawEditHandles(ctx, currentLinePoints, visibleMidpoints(currentLinePoints, closedAsPolygon, vp), hovered, z, off, size)
+        if (showHandles || hasCoarsePointer()) {
+            // Edge midpoints only react to the mouse
+            const midpoints = showHandles ? visibleMidpoints(currentLinePoints, closedAsPolygon, vp) : []
+            drawEditHandles(ctx, currentLinePoints, midpoints, hovered, z, off, size, selectedVertex)
         }
         if (!closedAsPolygon && cursor && draggedVertex === undefined && (!hovered || onFirstToClose)) {
             drawPreviewSegment(ctx, currentLinePoints, cursor, isNearFirstPoint(cursor, z, off, size), z, off, size, drawColor)
         }
-    }, [extraDraw, redrawKey, isDrawing, showHandles, closedAsPolygon, cursor, currentLinePoints, draggedVertex, drawColor])
+    }, [extraDraw, redrawKey, isDrawing, showHandles, closedAsPolygon, cursor, currentLinePoints, draggedVertex, selectedVertex, drawColor])
 
     const { canvasRef, mapSize, zoom, offset, isDragging, hasMoved, canvasHandlers, resetView, panBy, zoomAtCenter } = useMap({
         mapId,
         runId,
         extraDraw: drawWithPreview,
         redrawKey: drawWithPreview,
-        backgroundToken: '--map-editor-bg'
+        backgroundToken: '--map-editor-bg',
+        obscuredBottom
     })
 
     const viewport = mapSize && { zoom, offset, mapSize }
@@ -155,13 +168,17 @@ export default function MapCanvas({
     const [history, setHistory] = useState<{ drawing: boolean; undo: Snapshot[]; redo: Snapshot[] }>(
         { drawing: isDrawing, undo: [], redo: [] })
     // Reset while rendering (React's pattern for state derived from a prop change)
-    if (history.drawing !== isDrawing) setHistory({ drawing: isDrawing, undo: [], redo: [] })
+    if (history.drawing !== isDrawing) {
+        setHistory({ drawing: isDrawing, undo: [], redo: [] })
+        setSelectedVertex(undefined)
+    }
     const canRedo = history.redo.length > 0
     // Mirrors undo(): history first, else unclose / drop the last point
     const canUndo = history.undo.length > 0 || closedAsPolygon || currentLinePoints.length > 0
 
     const current = (): Snapshot => ({ points: currentLinePoints, closed: closedAsPolygon })
     const restore = (s: Snapshot) => {
+        setSelectedVertex(undefined)
         setCurrentLinePoints(s.points)
         setClosedAsPolygon(s.closed)
     }
@@ -174,6 +191,14 @@ export default function MapCanvas({
         record()
         const coords = getCrosshairWorldCoords(canvasRef, offset, zoom, mapSize)
         setCurrentLinePoints(prev => [...prev, coords])
+    }
+
+    // A zone left with fewer than 3 vertices becomes a line again.
+    const deleteVertex = (index: number) => {
+        record()
+        if (closedAsPolygon && currentLinePoints.length <= 3) setClosedAsPolygon(false)
+        setCurrentLinePoints(prev => prev.filter((_, i) => i !== index))
+        setSelectedVertex(undefined)
     }
 
     const undo = () => {
@@ -265,6 +290,7 @@ export default function MapCanvas({
 
     // A press on a vertex or edge midpoint starts editing it instead of panning the map.
     const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        if (!isEmulatedMouse()) setSelectedVertex(undefined)
         if (showHandles && viewport && e.button === 0 && !isEmulatedMouse()) {
             const pos = toCanvasPos(e)
             const hit = hitTestHandle(currentLinePoints, closedAsPolygon, pos, viewport)
@@ -342,26 +368,46 @@ export default function MapCanvas({
         setCurrentLinePoints(prev => [...prev, getWorldCoords(pos.x, pos.y, offset, zoom, mapSize)])
     }
 
-    // Right-click on a vertex deletes it. A zone left with fewer than 3 vertices becomes a line again.
+    // Right-click on a vertex deletes it.
     const onContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
-        if (!showHandles || !viewport) return
+        if (!showHandles || !viewport || isEmulatedMouse()) return
         const hit = hitTestHandle(currentLinePoints, closedAsPolygon, toCanvasPos(e), viewport)
         if (hit?.kind !== 'vertex') return
         e.preventDefault()
-        record()
-        if (closedAsPolygon && currentLinePoints.length <= 3) setClosedAsPolygon(false)
-        setCurrentLinePoints(prev => prev.filter((_, i) => i !== hit.index))
+        deleteVertex(hit.index)
     }
 
     const onTouchStart = (e: React.TouchEvent) => {
         lastTouchRef.current = Date.now()
         multiTouchRef.current = e.touches.length > 1
+        touchDragRef.current = null
         setCursor(undefined)
+        if (isDrawing && viewport && selectedVertex !== undefined && e.touches.length === 1) {
+            const pos = toCanvasPos(e.touches[0])
+            const s = toScreen(currentLinePoints[selectedVertex], viewport)
+            const grab = { x: s.x - pos.x, y: s.y - pos.y }
+            if (Math.hypot(grab.x, grab.y) <= DRAWING.TOUCH_HANDLE_HIT_PX) {
+                touchDragRef.current = { index: selectedVertex, start: pos, grab, moved: false }
+                return
+            }
+        }
         canvasHandlers.onTouchStart(e)
     }
 
     const onTouchMove = (e: React.TouchEvent) => {
         lastTouchRef.current = Date.now()
+        const drag = touchDragRef.current
+        if (drag && mapSize) {
+            const pos = toCanvasPos(e.touches[0])
+            if (!drag.moved) {
+                if (Math.hypot(pos.x - drag.start.x, pos.y - drag.start.y) < DRAWING.MIN_MOVEMENT) return
+                drag.moved = true
+                record()
+            }
+            const coords = getWorldCoords(pos.x + drag.grab.x, pos.y + drag.grab.y, offset, zoom, mapSize)
+            setCurrentLinePoints(prev => prev.map((p, i) => i === drag.index ? coords : p))
+            return
+        }
         canvasHandlers.onTouchMove(e)
         if (currentLinePoints.length > 1 && mapSize) {
             const coords = getCrosshairWorldCoords(canvasRef, offset, zoom, mapSize)
@@ -373,9 +419,18 @@ export default function MapCanvas({
 
     const onTouchEnd = (e: React.TouchEvent) => {
         lastTouchRef.current = Date.now()
-        canvasHandlers.onTouchEnd(e)
+        const drag = touchDragRef.current
+        touchDragRef.current = null
+        if (drag?.moved) return
+        if (!drag) canvasHandlers.onTouchEnd(e)
         if (hasMoved || multiTouchRef.current) return
         if (isDrawing) {
+            const hit = viewport && hitTestVertex(currentLinePoints, toCanvasPos(e.changedTouches[0]), viewport, DRAWING.TOUCH_HANDLE_HIT_PX)
+            // Tapping the selected vertex again, or anywhere else, only clears the selection
+            if (hit !== undefined || selectedVertex !== undefined) {
+                setSelectedVertex(hit === selectedVertex ? undefined : hit)
+                return
+            }
             // A closed zone takes no more points (same as the "+" button and mouse clicks)
             if (!closedAsPolygon) addPointAtCrosshair()
         } else if (isSelectable && viewport && e.touches.length === 0 && e.changedTouches.length === 1) {
@@ -420,10 +475,11 @@ export default function MapCanvas({
             />
 
             <div className={styles.viewControls} role="toolbar">
-                <button type="button" onClick={() => zoomAtCenter(1.4)} title={t('map.zoomIn')} aria-label={t('map.zoomIn')}>
+                {/* Touch screens zoom with a pinch; the buttons only show for mouse/trackpad */}
+                <button type="button" className={styles.zoomButton} onClick={() => zoomAtCenter(1.4)} title={t('map.zoomIn')} aria-label={t('map.zoomIn')}>
                     <FiZoomIn size={18} />
                 </button>
-                <button type="button" onClick={() => zoomAtCenter(1 / 1.4)} title={t('map.zoomOut')} aria-label={t('map.zoomOut')}>
+                <button type="button" className={styles.zoomButton} onClick={() => zoomAtCenter(1 / 1.4)} title={t('map.zoomOut')} aria-label={t('map.zoomOut')}>
                     <FiZoomOut size={18} />
                 </button>
                 <button type="button" onClick={resetView} title={t('map.fitMap')} aria-label={t('map.fitMap')}>
@@ -431,23 +487,44 @@ export default function MapCanvas({
                 </button>
             </div>
 
-            {isDrawing && (
+            {/* Each tool is a round icon with a caption below it (touch has no tooltips);
+                on desktop the captions give way to tooltips in a compact toolbar. */}
+            {isDrawing && showTools && (
                 <div className={styles.actionButtons} role="toolbar">
-                    <button type="button" onClick={undo} disabled={!canUndo} className={styles.undo}
+                    <button type="button" onClick={undo} disabled={!canUndo}
                         title={`${t('map.undo')} (${UNDO_KEYS})`} aria-label={t('map.undo')}>
-                        <FaUndo size={20} />
+                        <span className={styles.icon}><FaUndo size={20} /></span>
+                        <span className={styles.caption}>{t('map.undo')}</span>
                     </button>
-                    <button type="button" onClick={redo} disabled={!canRedo} className={styles.undo}
+                    <button type="button" onClick={redo} disabled={!canRedo}
                         title={`${t('map.redo')} (${REDO_KEYS})`} aria-label={t('map.redo')}>
-                        <FaRedo size={20} />
+                        <span className={styles.icon}><FaRedo size={20} /></span>
+                        <span className={styles.caption}>{t('map.redo')}</span>
                     </button>
-                    <button type="button" onClick={addPointAtCrosshair} disabled={closedAsPolygon} className={styles.add}
-                        title={t('map.addPoint')} aria-label={t('map.addPoint')}>
-                        <FaPlus size={40} />
-                    </button>
-                    <button type="button" onClick={closeAsPolygon} disabled={!canClose} className={styles.closePolygon}
+                    {/* A selected vertex swaps "add" for "delete"; a closed zone takes no more points */}
+                    {selectedVertex !== undefined ? (
+                        <button type="button" onClick={() => deleteVertex(selectedVertex)} className={`${styles.add} ${styles.deletePoint}`}
+                            title={t('map.deletePoint')} aria-label={t('map.deletePoint')}>
+                            <span className={styles.icon}><FaTrash size={24} /></span>
+                            <span className={styles.caption}>{t('common.delete')}</span>
+                        </button>
+                    ) : !closedAsPolygon && (
+                        <button type="button" onClick={addPointAtCrosshair} className={styles.add}
+                            title={t('map.addPoint')} aria-label={t('map.addPoint')}>
+                            <span className={styles.icon}><FaPlus size={28} /></span>
+                            <span className={styles.caption}>{t('map.addPointShort')}</span>
+                        </button>
+                    )}
+                    <button type="button" onClick={closeAsPolygon} disabled={!canClose}
                         title={t('map.closeZone')} aria-label={t('map.closeZone')}>
-                        <PiBoundingBox size={20} />
+                        <span className={styles.icon}><PiBoundingBox size={20} /></span>
+                        <span className={styles.caption}>{t('map.closeZoneShort')}</span>
+                    </button>
+                    {/* Mobile: brings the bottom sheet back up (desktop shows the panel all along) */}
+                    <button type="button" onClick={() => setDrawerOpen(true)} className={styles.done}
+                        title={t('map.finishDrawing')} aria-label={t('map.finishDrawing')}>
+                        <span className={styles.icon}><FaCheck size={20} /></span>
+                        <span className={styles.caption}>{t('map.finishDrawing')}</span>
                     </button>
                 </div>
             )}

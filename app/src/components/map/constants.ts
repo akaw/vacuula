@@ -62,9 +62,10 @@ export const DRAWING = {
     MIDPOINT_HANDLE_RADIUS: 4, // mouse editing: edge midpoint, drag or click to insert a vertex
     MIN_EDGE_FOR_MIDPOINT_PX: 40, // shorter edges get no midpoint handle: its grab area would overlap the vertex handles (2 x HANDLE_HIT_PX each side)
     HANDLE_HIT_PX: 9, // grab distance for vertex/midpoint handles
+    TOUCH_HANDLE_HIT_PX: 22, // same for a finger: a 44px target
     BOUNDARY_HIT_PX: 8, // click/hover distance to a line or zone outline
     CLOSE_SNAP_PX: 12, // Mouse: clicking within this many screen pixels of the first point closes the polygon
-    MIN_ZOOM: 1,
+    MIN_ZOOM: 0.5, // low enough to fit a whole map into the strip above the mobile bottom sheet
     MAX_ZOOM: 60,
     WHEEL_ZOOM_SPEED: 0.002, // zoom = exp(-deltaY * speed): ~1.2x per mouse wheel notch
     PINCH_WHEEL_ZOOM_SPEED: 0.01, // trackpad pinch (wheel + ctrlKey) sends small deltas

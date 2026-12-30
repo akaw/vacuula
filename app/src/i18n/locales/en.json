@@ -176,6 +176,10 @@
         "closeZone": "Close shape into a zone",
         "cleanZoneNeedsDock": "The robot has to be on its base to clean a zone.",
         "dblClickToEdit": "Tip: double-click a boundary on the map to edit it.",
+        "zoomIn": "Zoom in",
+        "zoomOut": "Zoom out",
+        "fitMap": "Fit map to view",
+        "newBoundary": "New boundary",
         "promote": "Use map",
         "demote": "Stop using map",
         "gen4UpdateBugHint": "NOTE: modifying maps, zones, or lines may disable affected schedules. This is something that happens on the robot firmware, and we are looking into a workaround"

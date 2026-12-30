@@ -1,17 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styles from './map.module.scss'
 import { FaPlus, FaRedo, FaUndo } from 'react-icons/fa'
 import { PiBoundingBox } from 'react-icons/pi'
+import { FiMaximize, FiZoomIn, FiZoomOut } from 'react-icons/fi'
 import { DRAWING } from '../../components/map/constants'
 import type { NoGoLine, Point, UseState, Zone } from '../../components/map/types'
-import { edgeMidpoints, getCrosshairWorldCoords, getWorldCoords, hasFinePointer, hitTestBoundary, hitTestHandle } from '../../components/map/utils'
+import { edgeMidpoints, visibleMidpoints, toScreen, getCrosshairWorldCoords, getWorldCoords, hasFinePointer, hitTestBoundary, hitTestHandle } from '../../components/map/utils'
 import { useMap, type ExtraDrawFn } from '../../components/map/useMap'
 import { drawEditHandles, drawPreviewSegment } from '../../components/map/drawingFunctions'
 
 // Single source of truth for the page's mode union — map.tsx imports this rather
 // than declaring its own copy.
 export type MapMode = 'maps' | 'map-edit' | 'boundaries' | 'boundary-info' | 'boundary-edit'
+
+// Lets the side panel change the shape through the canvas, so the change gets an undo step
+export interface MapCanvasHandle {
+    setClosed: (closed: boolean) => void
+}
 
 // Modes in which clicking/tapping a boundary on the map selects it
 const SELECTABLE_MODES: MapMode[] = ['boundaries', 'boundary-info']
@@ -43,6 +49,13 @@ interface MapCanvasProps {
     onSelectBoundary: (id: string | undefined) => void
     // Double-click on a boundary (mouse): open it for editing
     onEditBoundary: (id: string) => void
+    // Colour of the boundary being drawn
+    drawColor?: string
+    // Bring this map point into view when `key` changes (e.g. a selection the drawer would cover)
+    focus?: { point: Point; key: number }
+    // Pixels at the bottom of the canvas covered by the bottom sheet (mobile)
+    obscuredBottom: number
+    handleRef?: React.Ref<MapCanvasHandle>
 }
 
 type Pos = { x: number; y: number }
@@ -73,7 +86,11 @@ export default function MapCanvas({
     hoveredBoundaryId,
     onHoverBoundary,
     onSelectBoundary,
-    onEditBoundary
+    onEditBoundary,
+    drawColor,
+    focus,
+    obscuredBottom,
+    handleRef
 }: MapCanvasProps) {
     const { t } = useTranslation()
     // TODO: decide on how exactly i want this to work, for now just show the button if there is at least 3 points.
@@ -112,14 +129,14 @@ export default function MapCanvas({
         const onFirstToClose = hovered?.kind === 'vertex' && hovered.index === 0 && canClose
 
         if (showHandles) {
-            drawEditHandles(ctx, currentLinePoints, edgeMidpoints(currentLinePoints, closedAsPolygon), hovered, z, off, size)
+            drawEditHandles(ctx, currentLinePoints, visibleMidpoints(currentLinePoints, closedAsPolygon, vp), hovered, z, off, size)
         }
         if (!closedAsPolygon && cursor && draggedVertex === undefined && (!hovered || onFirstToClose)) {
-            drawPreviewSegment(ctx, currentLinePoints, cursor, isNearFirstPoint(cursor, z, off, size), z, off, size)
+            drawPreviewSegment(ctx, currentLinePoints, cursor, isNearFirstPoint(cursor, z, off, size), z, off, size, drawColor)
         }
-    }, [extraDraw, redrawKey, isDrawing, showHandles, closedAsPolygon, cursor, currentLinePoints, draggedVertex])
+    }, [extraDraw, redrawKey, isDrawing, showHandles, closedAsPolygon, cursor, currentLinePoints, draggedVertex, drawColor])
 
-    const { canvasRef, mapSize, zoom, offset, isDragging, hasMoved, canvasHandlers } = useMap({
+    const { canvasRef, mapSize, zoom, offset, isDragging, hasMoved, canvasHandlers, resetView, panBy, zoomAtCenter } = useMap({
         mapId,
         runId,
         extraDraw: drawWithPreview,
@@ -178,6 +195,26 @@ export default function MapCanvas({
         restore(next)
     }
 
+    useImperativeHandle(handleRef, () => ({
+        setClosed: (closed: boolean) => {
+            if (closed === closedAsPolygon) return
+            record()
+            setClosedAsPolygon(closed)
+        }
+    }), [closedAsPolygon, currentLinePoints])
+
+    // Bring the focus point into the visible part of the map, unless it already is
+    useEffect(() => {
+        const canvas = canvasRef.current
+        if (!focus || !canvas || !viewport) return
+        const s = toScreen(focus.point, viewport)
+        const w = canvas.clientWidth
+        const visibleHeight = canvas.clientHeight - obscuredBottom
+        const MARGIN = 40
+        if (s.x >= MARGIN && s.x <= w - MARGIN && s.y >= MARGIN && s.y <= visibleHeight - MARGIN) return
+        panBy(w / 2 - s.x, visibleHeight / 2 - s.y)
+    }, [focus?.key])
+
     const closeAsPolygon = () => {
         record()
         setClosedAsPolygon(true)
@@ -189,7 +226,9 @@ export default function MapCanvas({
         if (!isDrawing) return
         const onKeyDown = (e: KeyboardEvent) => {
             const target = e.target as HTMLElement | null
-            if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName))) return
+            if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
+            // A focused button (e.g. after picking the type) keeps Enter for itself, not undo/redo
+            const onButton = target?.tagName === 'BUTTON'
 
             const mod = e.ctrlKey || e.metaKey
             const key = e.key.toLowerCase() // Shift turns 'z' into 'Z'
@@ -201,7 +240,7 @@ export default function MapCanvas({
             } else if (isUndo) {
                 e.preventDefault()
                 undo()
-            } else if (e.key === 'Enter' && currentLinePoints.length > 0) {
+            } else if (e.key === 'Enter' && !onButton && currentLinePoints.length > 0) {
                 e.preventDefault()
                 setDrawerOpen(true)
             }
@@ -374,6 +413,18 @@ export default function MapCanvas({
                     touchAction: 'none'
                 }}
             />
+
+            <div className={styles.viewControls} role="toolbar">
+                <button type="button" onClick={() => zoomAtCenter(1.4)} title={t('map.zoomIn')} aria-label={t('map.zoomIn')}>
+                    <FiZoomIn size={18} />
+                </button>
+                <button type="button" onClick={() => zoomAtCenter(1 / 1.4)} title={t('map.zoomOut')} aria-label={t('map.zoomOut')}>
+                    <FiZoomOut size={18} />
+                </button>
+                <button type="button" onClick={resetView} title={t('map.fitMap')} aria-label={t('map.fitMap')}>
+                    <FiMaximize size={18} />
+                </button>
+            </div>
 
             {isDrawing && (
                 <div className={styles.actionButtons} role="toolbar">

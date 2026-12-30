@@ -168,6 +168,10 @@
         "closeZone": "Fechar a forma numa zona",
         "cleanZoneNeedsDock": "O robô tem de estar na base para limpar uma zona.",
         "dblClickToEdit": "Dica: faça duplo clique num limite no mapa para o editar.",
+        "zoomIn": "Aumentar zoom",
+        "zoomOut": "Diminuir zoom",
+        "fitMap": "Ajustar mapa à vista",
+        "newBoundary": "Novo limite",
         "promote": "Usar mapa",
         "demote": "Parar de usar mapa",
         "gen4UpdateBugHint": "NOTA: a modificação de mapas, zonas ou linhas pode desativar os agendamentos. Isto ocorre no firmware do robot, mas já estamos à procura de uma solução"

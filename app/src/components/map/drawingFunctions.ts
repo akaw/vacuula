@@ -318,13 +318,15 @@ export function drawInProgressPolyline(
     zoom: number,
     offset: { x: number; y: number },
     mapSize: { height: number, width: number },
+    color?: string, // the boundary's colour; falls back to the in-progress token
 ) {
     if (!pts.length) return
+    const stroke = normalizeHex(color) ?? COLORS.IN_PROGRESS
 
     const sx = mapSize.width * zoom
     const sy = mapSize.height * zoom
 
-    ctx.strokeStyle = COLORS.IN_PROGRESS
+    ctx.strokeStyle = stroke
     ctx.lineWidth = Math.max(DRAWING.MIN_LINE_WIDTH, zoom * DRAWING.IN_PROGRESS_LINE_WIDTH_SCALE)
 
     if (pts.length > 1) {
@@ -341,7 +343,7 @@ export function drawInProgressPolyline(
         ctx.stroke()
     }
 
-    ctx.fillStyle = COLORS.IN_PROGRESS
+    ctx.fillStyle = stroke
 
     for (const p of pts) {
         ctx.beginPath()
@@ -366,8 +368,10 @@ export function drawPreviewSegment(
     zoom: number,
     offset: { x: number; y: number },
     mapSize: { height: number, width: number },
+    color?: string,
 ) {
     if (!pts.length) return
+    const stroke = normalizeHex(color) ?? COLORS.IN_PROGRESS
 
     const sx = mapSize.width * zoom
     const sy = mapSize.height * zoom
@@ -377,7 +381,7 @@ export function drawPreviewSegment(
     const target = snapToFirst ? first : cursor
 
     ctx.save()
-    ctx.strokeStyle = COLORS.IN_PROGRESS
+    ctx.strokeStyle = stroke
     ctx.lineWidth = Math.max(DRAWING.MIN_LINE_WIDTH, zoom * DRAWING.IN_PROGRESS_LINE_WIDTH_SCALE)
     ctx.globalAlpha = 0.7
     ctx.setLineDash([6, 6])
@@ -389,7 +393,7 @@ export function drawPreviewSegment(
 
     if (snapToFirst) {
         ctx.save()
-        ctx.strokeStyle = COLORS.IN_PROGRESS
+        ctx.strokeStyle = stroke
         ctx.lineWidth = 2
         ctx.beginPath()
         ctx.arc(first.x, first.y, DRAWING.CLOSE_SNAP_PX, 0, Math.PI * 2)
@@ -403,7 +407,7 @@ export function drawPreviewSegment(
 export function drawEditHandles(
     ctx: CanvasRenderingContext2D,
     pts: Point[],
-    midpoints: Point[],
+    midpoints: (Point | null)[], // null: no handle on that edge (see visibleMidpoints)
     hovered: { kind: 'vertex' | 'midpoint'; index: number } | undefined,
     zoom: number,
     offset: { x: number; y: number },
@@ -425,6 +429,7 @@ export function drawEditHandles(
 
     ctx.globalAlpha = 0.75
     midpoints.forEach((p, i) => {
+        if (!p) return
         const isHovered = hovered?.kind === 'midpoint' && hovered.index === i
         handle(p, DRAWING.MIDPOINT_HANDLE_RADIUS * (isHovered ? 1.5 : 1), isHovered)
     })

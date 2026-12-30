@@ -91,6 +91,15 @@ export function edgeMidpoints(pts: Point[], closed: boolean): Point[] {
     return mids
 }
 
+// Midpoint handles as shown on screen: null for edges too short at the current zoom,
+// so the small handle doesn't sit on top of the vertex handles. Indexes match edgeMidpoints.
+export function visibleMidpoints(pts: Point[], closed: boolean, vp: Viewport): (Point | null)[] {
+    return edgeMidpoints(pts, closed).map((mid, i) => {
+        const a = toScreen(pts[i], vp), b = toScreen(pts[(i + 1) % pts.length], vp)
+        return Math.hypot(b.x - a.x, b.y - a.y) >= DRAWING.MIN_EDGE_FOR_MIDPOINT_PX ? mid : null
+    })
+}
+
 export type EditHandle = { kind: 'vertex' | 'midpoint'; index: number }
 
 // Vertex handles win over midpoints; the last vertex wins on overlap (it is drawn on top).
@@ -99,9 +108,11 @@ export function hitTestHandle(pts: Point[], closed: boolean, pos: ScreenPos, vp:
         const s = toScreen(pts[i], vp)
         if (Math.hypot(s.x - pos.x, s.y - pos.y) <= DRAWING.HANDLE_HIT_PX) return { kind: 'vertex', index: i }
     }
-    const mids = edgeMidpoints(pts, closed)
+    const mids = visibleMidpoints(pts, closed, vp)
     for (let i = 0; i < mids.length; i++) {
-        const s = toScreen(mids[i], vp)
+        const mid = mids[i]
+        if (!mid) continue
+        const s = toScreen(mid, vp)
         if (Math.hypot(s.x - pos.x, s.y - pos.y) <= DRAWING.HANDLE_HIT_PX) return { kind: 'midpoint', index: i }
     }
     return undefined

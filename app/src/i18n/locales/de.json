@@ -174,6 +174,10 @@
         "closeZone": "Form zu einer Zone schließen",
         "cleanZoneNeedsDock": "Der Roboter muss in der Ladestation stehen, um eine Zone zu reinigen.",
         "dblClickToEdit": "Tipp: Doppelklick auf eine Grenze in der Karte öffnet sie zum Bearbeiten.",
+        "zoomIn": "Vergrößern",
+        "zoomOut": "Verkleinern",
+        "fitMap": "Karte einpassen",
+        "newBoundary": "Neue Grenze",
         "promote": "Karte benutzen",
         "demote": "Karte benutzen beenden",
         "gen4UpdateBugHint": "Hinweis: Das Bearbeiten von Karten, Zonen oder Linien kann verwendete Zeitpläne deaktivieren. Dies geschieht auf der Firmware des Roboters. Wir sind auf der Suche nach einem Workaround."

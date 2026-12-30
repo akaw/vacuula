@@ -218,6 +218,19 @@ export function useMap({
         }
     }, [mapSize])
 
+    // Programmatic view changes (zoom buttons, bringing a selection into view). Like user
+    // input they stop the automatic fit-to-content on resize.
+    const panBy = useCallback((dx: number, dy: number) => {
+        userInteractedRef.current = true
+        setOffset(prev => ({ x: prev.x + dx, y: prev.y + dy }))
+    }, [setOffset])
+    const zoomAtCenter = useCallback((factor: number) => {
+        const canvas = canvasRef.current
+        if (!canvas) return
+        userInteractedRef.current = true
+        zoomBy(factor, canvas.clientWidth / 2, canvas.clientHeight / 2)
+    }, [zoomBy])
+
     return {
         canvasRef, cellsRef, mapSize,
         zoom, offset, isDragging, hasMoved,
@@ -231,6 +244,8 @@ export function useMap({
             onTouchEnd: handleTouchEnd
         },
         draw,
-        resetView
+        resetView,
+        panBy,
+        zoomAtCenter
     }
 }

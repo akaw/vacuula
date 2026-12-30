@@ -18,7 +18,6 @@ export const BOUNDARY_PRESETS: readonly string[] = [
     '#a78bfa', // violet
     '#e879f9', // magenta
     '#fb7185', // rose
-    '#f97373', // coral
 ]
 
 /** Accepts "#rgb", "#rrggbb", with or without '#', any case. Returns "#rrggbb" or null. */

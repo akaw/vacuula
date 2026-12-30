@@ -8,7 +8,7 @@ import { GEN3_COMMANDS } from '../../http/gen3'
 import { Http } from '../../http'
 import { Neato, RobotType, type Robot } from '../../types'
 
-import MapCanvas, { type MapMode } from './MapCanvas'
+import MapCanvas, { type MapCanvasHandle, type MapMode } from './MapCanvas'
 import { GEN4_COMMANDS } from '../../http/gen4'
 import { useRobot } from '../../context/useRobot'
 import { usePersistentMaps } from '../../loaders/resources'
@@ -59,6 +59,9 @@ export default () => {
     const [activeBoundaryId, setActiveBoundaryId] = useState<string | undefined>(undefined);
     // Boundary under the mouse, on the map or in the list; highlighted on the map
     const [hoveredBoundaryId, setHoveredBoundaryId] = useState<string>()
+    // Map point to bring into view (a selected boundary the bottom sheet would cover)
+    const [focusRequest, setFocusRequest] = useState<{ point: Point; key: number }>()
+    const mapCanvasRef = useRef<MapCanvasHandle>(null)
 
     const { robot } = useRobot()
     // Desktop: the drawer is a fixed side panel, so it is never "closed to draw"
@@ -126,7 +129,7 @@ export default () => {
             if (closedAsPolygon) {
                 drawZones(ctx, [{ vertices: currentLinePoints, name: '', color: editForm.color, type: 'polygon', id: '', enabled: true }], currentZoom, currentOffset, mapSize)
             } else {
-                drawInProgressPolyline(ctx, currentLinePoints, currentZoom, currentOffset, mapSize)
+                drawInProgressPolyline(ctx, currentLinePoints, currentZoom, currentOffset, mapSize, editForm.color)
             }
         }
     }, [boundaries, activeBoundaryId, hoveredBoundaryId, mode, currentLinePoints, closedAsPolygon, editForm.color, persistentMaps, persistentMap, dockReady])
@@ -273,6 +276,8 @@ export default () => {
     const openInfo = (id: string) => {
         setMode('boundary-info')
         setActiveBoundaryId(id)
+        const b = boundaries.find(b => b.id === id)
+        if (b?.vertices.length) setFocusRequest({ point: calcRelevancy(b.vertices), key: Date.now() })
     }
 
     // Click/tap on the map: a boundary opens its details, empty map closes them again
@@ -313,9 +318,28 @@ export default () => {
             }
             case 'boundary-edit':
                 if (!drawerOpen && !isDesktop) return t('map.dragUpToFinish')
-                return t('map.editBoundary')
+                return boundaries.some(b => b.id === activeBoundaryId) ? t('map.editBoundary') : t('map.newBoundary')
         }
     }
+
+    const drawerPercent = mode === 'boundary-edit' ? 60 : mode === 'boundary-info' ? 45 : 70
+
+    // Esc while editing: same as Cancel (asks first when there are unsaved changes)
+    const cancelEdit = () => {
+        if (isDirty && !window.confirm(t('map.unsavedChanges'))) return
+        setMode(returnFromEditMode)
+    }
+    useEffect(() => {
+        if (mode !== 'boundary-edit') return
+        const onKeyDown = (e: KeyboardEvent) => {
+            const target = e.target as HTMLElement | null
+            if (e.key !== 'Escape' || (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
+            e.preventDefault()
+            cancelEdit()
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+    }, [mode, isDirty, returnFromEditMode])
 
     // TODO: user should be able to customize what modes etc
     const cleanZone = async (zone: Zone) => {
@@ -348,6 +372,10 @@ export default () => {
                         onHoverBoundary={setHoveredBoundaryId}
                         onSelectBoundary={selectBoundary}
                         onEditBoundary={openEdit}
+                        drawColor={editForm.color}
+                        focus={focusRequest}
+                        obscuredBottom={!isDesktop && drawerOpen ? window.innerHeight * drawerPercent / 100 : 0}
+                        handleRef={mapCanvasRef}
                     />
                 ) : (
                     <canvas className={styles.canvas} />
@@ -367,7 +395,7 @@ export default () => {
                 showBackButton={['map-edit', 'boundaries', 'boundary-info'].includes(mode)}
                 onBackButtonClick={handleBackBtn}
                 onOpenChange={setDrawerOpen}
-                openHeightPercent={mode === 'boundary-edit' ? 60 : mode === 'boundary-info' ? 45 : 70}
+                openHeightPercent={drawerPercent}
                 title={getTitle()}
             >
                 {mode === 'maps' && (
@@ -456,11 +484,8 @@ export default () => {
                         setName={(name) => updateForm(setEditForm, { name })}
                         setColor={(color) => updateForm(setEditForm, { color })}
                         setZoneType={(zoneType) => updateForm(setEditForm, { zoneType })}
-                        cancel={() => {
-                            if (isDirty && !window.confirm(t('map.unsavedChanges'))) return
-                            setMode(returnFromEditMode)
-                        }}
-                        setClosedAsPolygon={setClosedAsPolygon}
+                        cancel={cancelEdit}
+                        setClosedAsPolygon={(closed) => mapCanvasRef.current ? mapCanvasRef.current.setClosed(closed) : setClosedAsPolygon(closed)}
                         supportsZoneType={robot.type === RobotType.NeatoGen4}
                         isDesktop={isDesktop}
                     />
@@ -491,16 +516,18 @@ export default () => {
                                 <span>{(persistentMaps?.find(p => p.id === persistentMap) as Neato.Gen3.PersistentMap)?.enabled ? t('common.enabled') : t('common.disabled')}</span>
                             )}
 
-                            <Button text={t('map.editMapDetails')} style='primary' onClick={() => setMode('map-edit')} />
+                            <Button text={t('map.editMapDetails')} style='secondary' onClick={() => setMode('map-edit')} />
                         </div>
-                        <hr />
                         <div className={styles.buttonContainer}>
                             <Button text={t('map.addFeature')} style='primary' onClick={() => openEdit(uuidv4())} />
                         </div>
+                        {!isDocked(robot) && boundaries.some(b => b.type === 'polygon' && ('function' in b ? b.function === 'cleaning' : true)) && (
+                            <div className={styles.listHint}>{t('map.cleanZoneNeedsDock')}</div>
+                        )}
 
                         <div className={styles.featureList}>
                             {boundaries.map((item, i) => (
-                                <div key={i} className={styles.item} style={{ background: withAlpha(item.color, 0.13) }} onClick={() => openInfo(item.id)}
+                                <div key={i} className={`${styles.item} ${hoveredBoundaryId === item.id ? styles.hovered : ''}`} style={{ background: withAlpha(item.color, 0.13) }} onClick={() => openInfo(item.id)}
                                     onMouseEnter={() => setHoveredBoundaryId(item.id)} onMouseLeave={() => setHoveredBoundaryId(undefined)}>
                                     <div className={styles.info}>
                                         <span>{item.name}</span>
@@ -511,7 +538,7 @@ export default () => {
                                     {('promoted' in (persistentMaps?.find(p => p.id === persistentMap) as Floorplan) ? (persistentMaps?.find(p => p.id === persistentMap) as Floorplan).promoted : true) && (
                                         <>
                                             {(item.type === 'polyline' || item.function === 'nogo') && (<Input type="switch" skipSection={true} value={item.enabled} onChange={() => toggleNoGo(item)} />)}
-                                            {item.type === 'polygon' && ('function' in item ? item.function === 'cleaning' : true) && (<Button style='primary' disabled={!isDocked(robot)} text={t('map.cleanZone')} onClick={() => cleanZone(item)} />)}
+                                            {item.type === 'polygon' && ('function' in item ? item.function === 'cleaning' : true) && (<Button style='secondary' disabled={!isDocked(robot)} text={t('map.cleanZone')} onClick={() => cleanZone(item)} />)}
                                         </>
                                     )}
                                 </div>

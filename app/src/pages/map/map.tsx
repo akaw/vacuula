@@ -15,10 +15,11 @@ import { usePersistentMaps } from '../../loaders/resources'
 import type { Floorplan } from '../../types/neato/gen4'
 import { v4 as uuidv4 } from 'uuid';
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import i18n from '../../i18n'
 import { useGetPromotedFloorplan } from '../../utils/floormaps'
 import type { NoGoLine, Point, UseState, Zone } from '../../components/map/types'
-import { drawZones, drawNoGoLines, drawBase, drawCrosshair, drawInProgressPolyline, drawBoundaryHighlight, onDockImageReady } from '../../components/map/drawingFunctions'
+import { drawZones, drawNoGoLines, drawBase, drawCrosshair, drawInProgressPolyline, drawBoundaryHighlight, drawBoundaryLabels, onDockImageReady } from '../../components/map/drawingFunctions'
 import { calcRelevancy, hasCoarsePointer, upsertPreserveOrder } from '../../components/map/utils'
 import { normalizeHex, pickUnusedPreset, withAlpha } from '../../components/map/color'
 import ColorPicker from '../../components/colorPicker/ColorPicker'
@@ -100,6 +101,8 @@ export default () => {
                 if (highlighted.has(b.id)) drawBoundaryHighlight(ctx, b, currentZoom, currentOffset, mapSize)
             }
         }
+
+        drawBoundaryLabels(ctx, showBoundaries, currentZoom, currentOffset, mapSize)
 
         // TODO: rework this base drawing, very hacky for quick release...
         const map = persistentMaps?.find(p => p.id === persistentMap)
@@ -304,7 +307,10 @@ export default () => {
             case 'boundaries':
             case 'map-edit':
                 return t('map.mapTitle', { name: persistentMaps?.find(p => p.id === persistentMap)?.name ?? '' })
-            case 'boundary-info': return ' '
+            case 'boundary-info': {
+                const b = boundaries.find(b => b.id === activeBoundaryId)
+                return (b?.name || (b && boundaryTypeLabel(b, t))) ?? ' '
+            }
             case 'boundary-edit':
                 if (!drawerOpen && !isDesktop) return t('map.dragUpToFinish')
                 return t('map.editBoundary')
@@ -341,6 +347,7 @@ export default () => {
                         hoveredBoundaryId={hoveredBoundaryId}
                         onHoverBoundary={setHoveredBoundaryId}
                         onSelectBoundary={selectBoundary}
+                        onEditBoundary={openEdit}
                     />
                 ) : (
                     <canvas className={styles.canvas} />
@@ -360,7 +367,7 @@ export default () => {
                 showBackButton={['map-edit', 'boundaries', 'boundary-info'].includes(mode)}
                 onBackButtonClick={handleBackBtn}
                 onOpenChange={setDrawerOpen}
-                openHeightPercent={mode === 'boundary-edit' ? 60 : mode === 'boundary-info' ? 30 : 70}
+                openHeightPercent={mode === 'boundary-edit' ? 60 : mode === 'boundary-info' ? 45 : 70}
                 title={getTitle()}
             >
                 {mode === 'maps' && (
@@ -465,6 +472,8 @@ export default () => {
                         boundary={boundaries.find(b => b.id === activeBoundaryId)!}
                         docked={isDocked(robot)}
                         deleteBoundary={deleteBoundary}
+                        toggleEnabled={toggleNoGo}
+                        isDesktop={isDesktop}
                         editBoundary={() => {
                             setMode('boundary-edit');
                             SetReturnFromEditMode(mode)
@@ -496,10 +505,7 @@ export default () => {
                                     <div className={styles.info}>
                                         <span>{item.name}</span>
                                         <span className={styles.type} style={{ color: normalizeHex(item.color) ?? undefined }}>
-                                            {item.type === 'polygon' ?
-                                                'function' in item ? (item.function === 'cleaning' ? t('map.cleaningZone') : t('map.noGoZone'))
-                                                    : t('map.zone') : t('map.noGoLine')
-                                            }
+                                            {boundaryTypeLabel(item, t)}
                                         </span>
                                     </div>
                                     {('promoted' in (persistentMaps?.find(p => p.id === persistentMap) as Floorplan) ? (persistentMaps?.find(p => p.id === persistentMap) as Floorplan).promoted : true) && (
@@ -528,47 +534,60 @@ interface BoundaryDetailsProps {
     map?: Floorplan | Neato.Gen3.PersistentMap
     boundary: NoGoLine | Zone
     docked: boolean
+    isDesktop: boolean
     editBoundary: (id: string) => void
     deleteBoundary: (id: string) => void
+    toggleEnabled: (boundary: NoGoLine | Zone) => void
     onCleanZone: (boundary: Zone) => void
 }
 
+// Details of one boundary; its name is the panel title. Actions sit right below the
+// details instead of at the bottom of the panel.
 const BoundaryDetails = (props: BoundaryDetailsProps) => {
     const { t } = useTranslation()
+    const b = props.boundary
+    // Gen4: boundaries only take effect (and can be toggled/cleaned) on the promoted map
+    const isActiveMap = props.map && 'promoted' in props.map ? props.map.promoted : true
+    const isNoGo = b.type === 'polyline' || b.function === 'nogo'
+    const isCleaningZone = b.type === 'polygon' && ('function' in b ? b.function === 'cleaning' : true)
+
     return (
         <div className={styles.boundaryDetails}>
-            <div className={styles.featureList}>
-                <div className={styles.item} style={{ background: withAlpha(props.boundary.color, 0.13) }}>
-                    <div className={styles.info}>
-                        <span>{props.boundary.name}</span>
-                        <span className={styles.type} style={{ color: normalizeHex(props.boundary.color) ?? undefined }}>
-                            {props.boundary.type === 'polygon' ?
-                                'function' in props.boundary ? (props.boundary.function === 'cleaning' ? t('map.cleaningZone') : t('map.noGoZone'))
-                                    : t('map.zone') : t('map.noGoLine')
-                            }
-                        </span>
-                    </div>
-                    {(props.map && 'promoted' in props.map ? props.map.promoted : true) && (
-                        <>
-                            {(props.boundary.type === 'polyline' || props.boundary.function === 'nogo') && (<Input type="switch" skipSection={true} value={props.boundary.enabled} onChange={(value) => props.boundary.enabled = value} />)}
-                            {props.boundary.type === 'polygon' && ('function' in props.boundary ? props.boundary.function === 'cleaning' : true) && (<Button style='primary' disabled={!props.docked} text={t('map.cleanZone')} onClick={() => props.onCleanZone(props.boundary as Zone)} />)}
-                        </>
-                    )}
+            <div className={styles.detailCard} style={{ background: withAlpha(b.color, 0.13) }}>
+                <div className={styles.detailRow}>
+                    <span className={styles.colorDot} style={{ background: normalizeHex(b.color) ?? undefined }} />
+                    <span>{boundaryTypeLabel(b, t)}</span>
                 </div>
+                {isActiveMap && isNoGo && (
+                    <div className={styles.detailRow}>
+                        <span>{t('common.enabled')}</span>
+                        <Input type="switch" skipSection={true} value={b.enabled} onChange={() => props.toggleEnabled(b)} />
+                    </div>
+                )}
             </div>
+
+            {isActiveMap && isCleaningZone && (
+                <div>
+                    <Button style='primary' disabled={!props.docked} text={t('map.cleanZone')} onClick={() => props.onCleanZone(b as Zone)} />
+                    {!props.docked && <div className={styles.detailHint}>{t('map.cleanZoneNeedsDock')}</div>}
+                </div>
+            )}
 
             <div className={styles.zoneActions}>
                 {/* TODO: add a scheduiling feature here in the future */}
-                {/* {props.boundary.type === 'polygon' && (
-                    <Button text={t('map.addSchedule')} style='secondary' onClick={() => console.log('Add schedule')} />
-                )} */}
-                <Button text={t('common.edit')} style='primary' onClick={() => props.editBoundary(props.boundary.id)} />
-                <Button text={t('common.delete')} style='fail' onClick={() => props.deleteBoundary(props.boundary.id)} />
+                <Button text={t('common.edit')} style='secondary' onClick={() => props.editBoundary(b.id)} />
+                <Button text={t('common.delete')} style='fail' onClick={() => props.deleteBoundary(b.id)} />
             </div>
+
+            {props.isDesktop && <div className={styles.detailHint}>{t('map.dblClickToEdit')}</div>}
         </div>
     )
 }
 
+const boundaryTypeLabel = (b: NoGoLine | Zone, t: TFunction) =>
+    b.type === 'polygon'
+        ? 'function' in b ? (b.function === 'cleaning' ? t('map.cleaningZone') : t('map.noGoZone')) : t('map.zone')
+        : t('map.noGoLine')
 
 // Form + shape as one string, to compare against the state when editing started
 const editSnapshot = (form: { name: string, color: string, zoneType: BoundaryTypes }, points: Point[], closed: boolean) =>

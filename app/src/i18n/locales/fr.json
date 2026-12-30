@@ -162,6 +162,12 @@
         "saveNeedsPoints": "Ajoutez au moins 2 points pour enregistrer.",
         "typeHintLine": "Choisissez un type de zone pour relier le dernier point au premier.",
         "typeHintNeedPoints": "Une zone nécessite au moins 3 points.",
+        "undo": "Annuler",
+        "redo": "Rétablir",
+        "addPoint": "Ajouter un point au réticule",
+        "closeZone": "Fermer la forme en zone",
+        "cleanZoneNeedsDock": "Le robot doit être sur sa base pour nettoyer une zone.",
+        "dblClickToEdit": "Astuce : double-cliquez sur une limite de la carte pour la modifier.",
         "promote": "Utiliser la carte",
         "demote": "Ne pas utiliser la carte",
         "gen4UpdateBugHint": "NOTE: modifier une carte, zone, ou ligne peut désactiver les planifcations. C'est une chose qui se produit dans le micrologiciel interne du robot, et nous recherchons une astuce pour le contourner…"

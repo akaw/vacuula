@@ -477,6 +477,70 @@ export function drawBoundaryHighlight(
     ctx.restore()
 }
 
+// Boundary names on the map: zones at their (area) centroid, lines at the middle of
+// their longest segment. A label is only drawn when it fits inside the zone / along the
+// segment at the current zoom, so a zoomed-out map doesn't turn into a text cloud.
+export function drawBoundaryLabels(
+    ctx: CanvasRenderingContext2D,
+    boundaries: (Zone | NoGoLine)[],
+    zoom: number,
+    offset: { x: number; y: number },
+    mapSize: { height: number, width: number },
+) {
+    const sx = mapSize.width * zoom
+    const sy = mapSize.height * zoom
+    const PAD = 8
+
+    ctx.save()
+    ctx.font = '600 12px Arial, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = 3
+    // Light text with a dark halo stays readable on every floor and zone colour
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)'
+    ctx.fillStyle = '#fff'
+
+    for (const b of boundaries) {
+        const name = b.name?.trim()
+        if (!name || b.vertices.length < 2) continue
+        const pts = b.vertices.map(([x, y]) => ({ x: offset.x + x * sx, y: offset.y + y * sy }))
+        const textWidth = ctx.measureText(name).width
+        let at: { x: number; y: number } | undefined
+
+        if (b.type === 'polygon' && pts.length > 2) {
+            const xs = pts.map(p => p.x), ys = pts.map(p => p.y)
+            if (Math.max(...xs) - Math.min(...xs) < textWidth + PAD || Math.max(...ys) - Math.min(...ys) < 12 + PAD) continue
+            let area = 0, cx = 0, cy = 0
+            for (let i = 0; i < pts.length; i++) {
+                const a = pts[i], c = pts[(i + 1) % pts.length]
+                const cross = a.x * c.y - c.x * a.y
+                area += cross
+                cx += (a.x + c.x) * cross
+                cy += (a.y + c.y) * cross
+            }
+            at = Math.abs(area) > 1e-6
+                ? { x: cx / (3 * area), y: cy / (3 * area) }
+                : { x: xs.reduce((s, v) => s + v, 0) / pts.length, y: ys.reduce((s, v) => s + v, 0) / pts.length }
+        } else {
+            let best = 0
+            for (let i = 0; i < pts.length - 1; i++) {
+                const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
+                if (len > best) {
+                    best = len
+                    at = { x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2 - 10 }
+                }
+            }
+            if (best < textWidth + PAD) continue
+        }
+
+        if (!at) continue
+        ctx.strokeText(name, at.x, at.y)
+        ctx.fillText(name, at.x, at.y)
+    }
+    ctx.restore()
+}
+
 /* ---------------- CROSSHAIR ---------------- */
 
 export function drawCrosshair(

@@ -170,6 +170,12 @@
         "saveNeedsPoints": "Add at least 2 points to save.",
         "typeHintLine": "Choose a zone type to connect the last point with the first.",
         "typeHintNeedPoints": "A zone needs at least 3 points.",
+        "undo": "Undo",
+        "redo": "Redo",
+        "addPoint": "Add point at crosshair",
+        "closeZone": "Close shape into a zone",
+        "cleanZoneNeedsDock": "The robot has to be on its base to clean a zone.",
+        "dblClickToEdit": "Tip: double-click a boundary on the map to edit it.",
         "promote": "Use map",
         "demote": "Stop using map",
         "gen4UpdateBugHint": "NOTE: modifying maps, zones, or lines may disable affected schedules. This is something that happens on the robot firmware, and we are looking into a workaround"

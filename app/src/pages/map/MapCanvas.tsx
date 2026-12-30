@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import styles from './map.module.scss'
 import { FaPlus, FaRedo, FaUndo } from 'react-icons/fa'
 import { PiBoundingBox } from 'react-icons/pi'
@@ -14,6 +15,11 @@ export type MapMode = 'maps' | 'map-edit' | 'boundaries' | 'boundary-info' | 'bo
 
 // Modes in which clicking/tapping a boundary on the map selects it
 const SELECTABLE_MODES: MapMode[] = ['boundaries', 'boundary-info']
+
+// Shortcut hints in the toolbar tooltips, in the platform's notation
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform)
+const UNDO_KEYS = IS_MAC ? '⌘Z' : 'Ctrl+Z'
+const REDO_KEYS = IS_MAC ? '⇧⌘Z' : 'Ctrl+Y'
 
 // Browsers fire emulated mouse events right after a tap. Mouse input arriving within
 // this window after a touch is ignored, so a tap doesn't also count as a click.
@@ -35,6 +41,8 @@ interface MapCanvasProps {
     onHoverBoundary: (id: string | undefined) => void
     // id of the boundary that was clicked, undefined for a click on empty map
     onSelectBoundary: (id: string | undefined) => void
+    // Double-click on a boundary (mouse): open it for editing
+    onEditBoundary: (id: string) => void
 }
 
 type Pos = { x: number; y: number }
@@ -64,8 +72,10 @@ export default function MapCanvas({
     boundaries,
     hoveredBoundaryId,
     onHoverBoundary,
-    onSelectBoundary
+    onSelectBoundary,
+    onEditBoundary
 }: MapCanvasProps) {
+    const { t } = useTranslation()
     // TODO: decide on how exactly i want this to work, for now just show the button if there is at least 3 points.
     const [showCloseAsPolygon, setShowCloseAsPolygon] = useState(false)
 
@@ -128,6 +138,8 @@ export default function MapCanvas({
     // Reset while rendering (React's pattern for state derived from a prop change)
     if (history.drawing !== isDrawing) setHistory({ drawing: isDrawing, undo: [], redo: [] })
     const canRedo = history.redo.length > 0
+    // Mirrors undo(): history first, else unclose / drop the last point
+    const canUndo = history.undo.length > 0 || closedAsPolygon || currentLinePoints.length > 0
 
     const current = (): Snapshot => ({ points: currentLinePoints, closed: closedAsPolygon })
     const restore = (s: Snapshot) => {
@@ -327,6 +339,12 @@ export default function MapCanvas({
         }
     }
 
+    const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+        if (!isSelectable || !viewport || isEmulatedMouse()) return
+        const id = hitTestBoundary(boundaries, toCanvasPos(e), viewport)
+        if (id) onEditBoundary(id)
+    }
+
     const getCursor = () => {
         if (draggedVertex !== undefined || (isDragging && hasMoved)) return 'grabbing'
         if (!isDrawing) return isSelectable && hoveredBoundaryId ? 'pointer' : isDragging ? 'grabbing' : 'grab'
@@ -347,6 +365,7 @@ export default function MapCanvas({
                 onMouseUp={onMouseUp}
                 onMouseLeave={onMouseLeave}
                 onContextMenu={onContextMenu}
+                onDoubleClick={onDoubleClick}
                 onTouchStart={onTouchStart}
                 onTouchMove={onTouchMove}
                 onTouchEnd={onTouchEnd}
@@ -357,19 +376,23 @@ export default function MapCanvas({
             />
 
             {isDrawing && (
-                <div className={styles.actionButtons}>
-                    <div onClick={undo} className={styles.undo}>
-                        <FaUndo size={20} color="var(--text)" />
-                    </div>
-                    <div onClick={redo} className={`${styles.undo} ${canRedo ? '' : styles.disabled}`}>
-                        <FaRedo size={20} color="var(--text)" />
-                    </div>
-                    <div onClick={addPointAtCrosshair} className={`${styles.add} ${closedAsPolygon ? styles.disabled : ''}`}>
-                        <FaPlus size={40} color="var(--text)" />
-                    </div>
-                    <div onClick={closeAsPolygon} className={`${styles.closePolygon} ${canClose ? '' : styles.disabled}`}>
-                        <PiBoundingBox size={20} color="var(--text)" />
-                    </div>
+                <div className={styles.actionButtons} role="toolbar">
+                    <button type="button" onClick={undo} disabled={!canUndo} className={styles.undo}
+                        title={`${t('map.undo')} (${UNDO_KEYS})`} aria-label={t('map.undo')}>
+                        <FaUndo size={20} />
+                    </button>
+                    <button type="button" onClick={redo} disabled={!canRedo} className={styles.undo}
+                        title={`${t('map.redo')} (${REDO_KEYS})`} aria-label={t('map.redo')}>
+                        <FaRedo size={20} />
+                    </button>
+                    <button type="button" onClick={addPointAtCrosshair} disabled={closedAsPolygon} className={styles.add}
+                        title={t('map.addPoint')} aria-label={t('map.addPoint')}>
+                        <FaPlus size={40} />
+                    </button>
+                    <button type="button" onClick={closeAsPolygon} disabled={!canClose} className={styles.closePolygon}
+                        title={t('map.closeZone')} aria-label={t('map.closeZone')}>
+                        <PiBoundingBox size={20} />
+                    </button>
                 </div>
             )}
         </>

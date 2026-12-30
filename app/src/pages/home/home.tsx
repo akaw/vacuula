@@ -7,6 +7,7 @@ import { FaBell, FaFan, FaStop } from 'react-icons/fa'
 import { HiMap } from "react-icons/hi2";
 import { CleaningCategory, CleaningMode, CleaningNavigationMode } from '../../types/neato/gen3/state'
 import { useEffect, useState } from 'react'
+import { isAxiosError } from 'axios'
 import Drawer from '../../components/drawer/drawer'
 import { FaGaugeHigh, FaHouse } from 'react-icons/fa6'
 import { BiTargetLock } from "react-icons/bi";
@@ -21,13 +22,12 @@ import { getRobotStateKey } from '../../utils/state'
 import { useTranslation } from 'react-i18next'
 import { useTimeAgoFormatter } from '../../i18n/timeago'
 import { useUnits } from '../../units'
-import { useGetPromotedFloorplan } from '../../utils/floormaps'
 import { Http } from '../../http'
 import type { NoGoLine, Zone } from '../../components/map/types'
 import { usePersistentMaps } from '../../loaders/resources'
-import { fetchAllGen3Boundaries, getCachedZones } from '../../loaders/gen3Boundaries'
+import { useGen3Zones } from '../../loaders/gen3Boundaries'
 import { isDocked, isGen4D10 } from '../../components/topbar/robotInfo'
-import { getGen3CleaningMode, getGen3NavigationMode, getGen4CleaningMode, getGen4NavigationMode } from '../../utils/modes'
+import { getCleaningCategory, saveCleaningCategory, getGen3CleaningMode, getGen3NavigationMode, getGen4CleaningMode, getGen4NavigationMode } from '../../utils/modes'
 
 
 interface AlertCardProps {
@@ -35,12 +35,13 @@ interface AlertCardProps {
     icon: React.ReactNode
     title: string
     sub?: string
+    message?: string // shown as is, unlike `sub` which is a robot error code
     action?: string
     onClick?: () => void
     visible?: boolean
     robotType: RobotType
 }
-function AlertCard({ type = 'error', icon, title, sub, action, onClick, visible = true, robotType }: AlertCardProps) {
+function AlertCard({ type = 'error', icon, title, sub, message, action, onClick, visible = true, robotType }: AlertCardProps) {
     const { t } = useTranslation()
     return (
         <div className={`${styles.alertCard} ${styles[type]}`} style={{ visibility: visible ? 'visible' : 'hidden' }}>
@@ -51,6 +52,7 @@ function AlertCard({ type = 'error', icon, title, sub, action, onClick, visible 
                 <div className={styles.alertTitle}>{title}</div>
                 {/* Unclear of what the type should be, so as any ok */}
                 {sub && <div className={styles.alertSub}>{t(`robotErrorCode.${robotType}.${sub}` as any)}</div>}
+                {message && <div className={styles.alertSub}>{message}</div>}
             </div>
             {action && <button className={styles.alertAction} onClick={onClick}>{action}</button>}
         </div>
@@ -108,7 +110,6 @@ export default function Home() {
     // TODO: make functions of this to fetch easily etc
     const [gen3__cleaningMode, gen3__setCleaningMode] = useState<CleaningMode>(getGen3CleaningMode())
     const [gen3__navigationMode, gen3__setNavigationMode] = useState<CleaningNavigationMode>(getGen3NavigationMode())
-    const [gen3__cleaningCategory, gen3__setCleaningCategory] = useState<CleaningCategory>(isDocked(robot) ? CleaningCategory.MAP : CleaningCategory.HOUSE)
 
     const [gen4__cleaningMode, gen4__setCleaningMode] = useState<Neato.Gen4.CleaningMode>(getGen4CleaningMode())
     const [gen4__navigationMode, gen4__setNavigationMode] = useState<Neato.Gen4.CleaningNavigationMode>(getGen4NavigationMode())
@@ -124,12 +125,32 @@ export default function Home() {
     const [spotWidth, setSpotWidth] = useState(200)
     const [bellAnimating, setBellAnimating] = useState(false)
 
-    const getPromotedFloorplan = useGetPromotedFloorplan()
-    const [promotedFloorplan, setPromotedFloorplan] =
-        useState<Neato.Gen4.Floorplan>()
-    useEffect(() => {
-        getPromotedFloorplan().then(setPromotedFloorplan)
-    }, [getPromotedFloorplan])
+    const { data: persistentMaps, error: persistentMapsError } = usePersistentMaps()
+    const promotedFloorplan = (persistentMaps ?? []).find((m): m is Neato.Gen4.Floorplan => 'promoted' in m && m.promoted)
+    const hasActiveMap = robot.type === RobotType.NeatoGen4
+        ? !!promotedFloorplan
+        : (persistentMaps ?? []).some(m => 'enabled' in m && m.enabled)
+
+    // Without a choice by the user: clean by map, or the whole house for robots without a map.
+    // Once chosen, the mode never changes on its own: house ignores the no-go lines, so
+    // falling back to it must be the user's decision.
+    const [chosenCategory, setChosenCategory] = useState(getCleaningCategory(robot.serial))
+    const gen3__cleaningCategory = chosenCategory
+        ?? (persistentMaps && !hasActiveMap ? CleaningCategory.HOUSE : CleaningCategory.MAP)
+    const gen3__setCleaningCategory = (category: CleaningCategory) => {
+        setChosenCategory(category)
+        saveCleaningCategory(robot.serial, category)
+    }
+
+    // Why the selected mode can't start right now
+    const startBlockedHint = gen3__cleaningCategory !== CleaningCategory.MAP ? undefined
+        : !persistentMaps ? (persistentMapsError ? t('home.mapsLoadError') : t('home.mapsLoading'))
+        : !hasActiveMap ? t('home.noActiveMap')
+        : !isDocked(robot) ? t('home.mapModeHint')
+        : undefined
+    const canStart = robot.availableCommands.start && !startBlockedHint
+
+    const [startError, setStartError] = useState<{ detail?: string }>()
 
     const [boundaries, setBoundaries] = useState<(NoGoLine | Zone)[]>([])
     useEffect(() => {
@@ -137,27 +158,63 @@ export default function Home() {
         Http.getBoundaries(robot.serial, promotedFloorplan.id).then(res => setBoundaries(res.data))
     }, [promotedFloorplan])
 
-    const { data: persistentMaps } = usePersistentMaps()
-
-    useEffect(() => {
-        if (robot.type !== RobotType.NeatoGen3 || !persistentMaps) return
-        fetchAllGen3Boundaries(robot.serial, persistentMaps)
-    }, [robot.serial, persistentMaps])
-
     const [selectedZones, setSelectedZones] = useState<string[]>([])
     const [nogoEnabled, setNogoEnabled] = useState<boolean>(true)
 
-    const zoneOptions = (persistentMaps ?? [])
-        .filter(m => 'enabled' in m && m.enabled)
-        .flatMap(m => getCachedZones(robot.serial, m.id).map(z => ({ value: `${m.id}||:||${z.id}`, label: `${m.name} - ${z.name}` })))
+    const zoneOptions = useGen3Zones()
+        .map(({ map, zone }) => ({ value: `${map.id}||:||${zone.id}`, label: `${map.name} - ${zone.name}` }))
 
-    if (!isDocked(robot) && gen3__cleaningCategory === CleaningCategory.MAP ) gen3__setCleaningCategory(CleaningCategory.HOUSE)
-        
+    const sendStartCommand = () => {
+        if (robot.type === RobotType.NeatoGen3) {
+            if (gen3__cleaningCategory === CleaningCategory.SPOT) {
+                return GEN3_COMMANDS.startCleaningSpot(robot.serial, spotHeight, spotWidth, gen3__cleaningMode, gen3__navigationMode)
+            }
+            // TODO: gen3 has no mutlizone yet
+            if (gen3__cleaningCategory === CleaningCategory.MAP && selectedZones.length === 1) {
+                const [mapId, zoneId] = selectedZones[0].split('||:||')
+                return GEN3_COMMANDS.startCleaningZone(robot.serial, mapId, zoneId, gen3__cleaningMode, gen3__navigationMode)
+            }
+            return GEN3_COMMANDS.startCleaning(robot.serial, gen3__cleaningCategory, gen3__cleaningMode, gen3__navigationMode)
+        }
+
+        // stuff is technically for gen3, but will piggyback of it for now, later make its own separate things? TODO
+        if (gen3__cleaningCategory === CleaningCategory.HOUSE) {
+            return GEN4_COMMANDS.startCleaning(robot.serial, gen4__cleaningMode, gen4__navigationMode)
+        }
+        // canStart guarantees a floorplan here; without one the command would clean without the map
+        if (!promotedFloorplan) return
+        return GEN4_COMMANDS.startCleaning(robot.serial, gen4__cleaningMode, gen4__navigationMode, promotedFloorplan.id, nogoEnabled, selectedZones)
+    }
+
+    const startCleaning = async () => {
+        setStartError(undefined)
+        try {
+            await sendStartCommand()
+        } catch (err) {
+            // The server answers a rejected command with an error status and the robot's reply
+            // (gen3: `result`, e.g. "not_on_charge_base"); timeouts have no such field.
+            console.error('Failed to start cleaning', err)
+            const result = isAxiosError(err) ? err.response?.data?.result : undefined
+            setStartError({ detail: typeof result === 'string' ? result : undefined })
+        }
+    }
+
     return (
         <div className={styles.home}>
 
             {/* ── Alerts ── */}
             <div className={styles.alerts}>
+                {startError && (
+                    <AlertCard
+                        type="error"
+                        icon={<MdError size={17} />}
+                        title={t('home.startFailed')}
+                        message={startError.detail}
+                        robotType={robot.type}
+                        action={t('home.dismissAlert')}
+                        onClick={() => setStartError(undefined)}
+                    />
+                )}
                 {robot.type === RobotType.NeatoGen4 && robot.errors && <Gen4AlertCards errors={robot.errors} />}
 
                 {robot.type === RobotType.NeatoGen3 && (
@@ -306,42 +363,7 @@ export default function Home() {
                                 <IoMdPlay size={34} />
                             </button>
                         ) : (
-                            <button className={`${styles.start} ${!robot.availableCommands?.start ? styles.disabled : ''}`} aria-label={t('home.startCleaning')} onClick={async () => {
-
-                                // GEN3
-                                if (robot.type === RobotType.NeatoGen3) {
-                                    if (gen3__cleaningCategory === CleaningCategory.SPOT) {
-                                        GEN3_COMMANDS.startCleaningSpot(robot.serial, spotHeight, spotWidth, gen3__cleaningMode, gen3__navigationMode)
-                                        return;
-                                    }
-
-                                    let cat = gen3__cleaningCategory;
-                                    if (
-                                        gen3__cleaningCategory === CleaningCategory.MAP
-                                        && (persistentMaps ?? []).filter(m => 'enabled' in m && m.enabled).length === 0
-                                    ) cat = CleaningCategory.HOUSE; // fallback to house if no maps exist
-
-                                    // TODO: gen3 has no mutlizone yet
-                                    if (cat === CleaningCategory.MAP && selectedZones.length === 1 && isDocked(robot)) {
-                                        const [mapId, zoneId] = selectedZones[0].split('||:||')
-                                        GEN3_COMMANDS.startCleaningZone(robot.serial, mapId, zoneId, gen3__cleaningMode, gen3__navigationMode)
-                                        return
-                                    }
-                                    GEN3_COMMANDS.startCleaning(robot.serial, cat, gen3__cleaningMode, gen3__navigationMode)
-
-
-
-                                    // GEN4
-                                } else if (robot.type === RobotType.NeatoGen4) {
-                                    // stuff is technically for gen3, but will piggyback of it for now, later make its own separate things? TODO
-                                    if (gen3__cleaningCategory === CleaningCategory.HOUSE || !promotedFloorplan) {
-                                        GEN4_COMMANDS.startCleaning(robot.serial, gen4__cleaningMode, gen4__navigationMode)
-                                        return
-                                    }
-
-                                    GEN4_COMMANDS.startCleaning(robot.serial, gen4__cleaningMode, gen4__navigationMode, promotedFloorplan?.id, nogoEnabled, selectedZones)
-                                }
-                            }}>
+                            <button className={`${styles.start} ${!canStart ? styles.disabled : ''}`} disabled={!canStart} aria-label={t('home.startCleaning')} onClick={startCleaning}>
                                 <IoMdPlay size={34} />
                             </button>
                         )
@@ -372,8 +394,9 @@ export default function Home() {
                         }} />
                 </div>
 
-
-
+                {robot.availableCommands.start && startBlockedHint && (
+                    <div className={styles.startHint} role="status">{startBlockedHint}</div>
+                )}
             </div>
 
             <Drawer open={categoryDrawerOpen} handle={false} onOpenChange={(open) => setCategoryDrawerOpen(open)} openHeightPercent={40} title={t('home.selectMode')}>
@@ -384,7 +407,7 @@ export default function Home() {
                         type="select"
                         label={t('common.mode')}
                         options={[
-                            ...(isDocked(robot) ? [{ value: CleaningCategory.MAP, label: t('home.map') }] : []),
+                            { value: CleaningCategory.MAP, label: t('home.map') },
                             { value: CleaningCategory.HOUSE, label: t('home.house') },
                             // once again here, we just piggyback off gen3 cleaning category for now, later make its own separate thing! TODO
                             ...(robot.type === RobotType.NeatoGen3 ? [{ value: CleaningCategory.SPOT, label: t('home.spot') }] : []),
@@ -481,9 +504,9 @@ export default function Home() {
                     </button>
                 </div>
                 
-                { !isDocked(robot) && (
+                {startBlockedHint && (
                     <span style={{ width: '90%', display: 'flex', margin: 'auto auto 0 auto', paddingTop: '1rem', opacity: 0.5, textAlign: 'center', fontSize: '1.3rem' }}>
-                        {t('home.mapModeHint')}
+                        {startBlockedHint}
                     </span>
                 )}
 

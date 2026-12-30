@@ -1,5 +1,14 @@
 import { Neato } from "../types";
 
+// What Play starts, remembered per robot. Undefined until the user picks a mode.
+const cleaningCategoryKey = (serial: string) => `vacuula.cleaningCategory.${serial}`
+export function getCleaningCategory(serial: string): Neato.Gen3.CleaningCategory | undefined {
+    return Number(localStorage.getItem(cleaningCategoryKey(serial))) || undefined
+}
+export function saveCleaningCategory(serial: string, category: Neato.Gen3.CleaningCategory) {
+    localStorage.setItem(cleaningCategoryKey(serial), category.toString())
+}
+
 
 export function getGen3CleaningMode(): Neato.Gen3.CleaningMode {
     return Number(localStorage.getItem('vacuula.gen3.cleaningMode')) || Neato.Gen3.CleaningMode.ECO

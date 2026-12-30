@@ -14,9 +14,8 @@ import { RobotType } from '../../types'
 import Scheudle_gen4 from './scheudle_gen4'
 import { useTranslation } from 'react-i18next'
 import { dayKey } from '../../i18n/days'
-import { usePersistentMaps } from '../../loaders/resources'
 import type { UseState } from '../../components/map/types'
-import { fetchAllGen3Boundaries, getCachedZones } from '../../loaders/gen3Boundaries'
+import { useGen3Zones } from '../../loaders/gen3Boundaries'
 
 export default () => {
     const { t } = useTranslation()
@@ -30,16 +29,7 @@ export default () => {
     const [drawerOpen, setDrawerOpen] = useState(false)
 
     const offset = serverInfo.utc_offset_minutes ?? 0
-    const { data: persistentMaps } = usePersistentMaps()
-
-    useEffect(() => {
-        if (robot.type !== RobotType.NeatoGen3 || !persistentMaps) return
-        fetchAllGen3Boundaries(robot.serial, persistentMaps)
-    }, [robot.serial, persistentMaps])
-
-    const zoneOptions = (persistentMaps ?? [])
-        .filter(m => 'enabled' in m && m.enabled)
-        .flatMap(m => getCachedZones(robot.serial, m.id).map(z => ({ value: z.id, label: `${m.name} - ${z.name}` })))
+    const zoneOptions = useGen3Zones().map(({ map, zone }) => ({ value: zone.id, label: `${map.name} - ${zone.name}` }))
 
 
     const [scheduleForm, SetScheduleForm] = useState<ScheduleEvent>({

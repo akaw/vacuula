@@ -187,9 +187,12 @@ export default () => {
                 }
                 : boundary
         );
-        GEN3_COMMANDS.setMapBoundaries(robot.serial, persistentMap, updatedBoundaries).catch(() => {
-            getMapBoundaries();
-        });
+        GEN3_COMMANDS.setMapBoundaries(robot.serial, persistentMap, updatedBoundaries).then(
+            // keep the shared cache current, so the home and schedule pages offer the edited zones
+            () => fetchGen3MapBoundaries(robot.serial, persistentMap)
+                .catch(err => console.error('Failed to refresh boundaries', err)),
+            () => getMapBoundaries()
+        );
     }, [boundaries]);
 
     // mode changes
